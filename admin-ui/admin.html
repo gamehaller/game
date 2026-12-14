@@ -1,0 +1,1341 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>游戏管理 V2</title>
+<meta name="referrer" content="no-referrer" />
+<meta name="theme-color" content="#e8463c" />
+<link rel="icon" type="image/png" href="gh-favicon.png" />
+<!-- Owner panel for a deployed V2 game router (SPEC.md §7.2). Static page. The wallet
+     signature sign-in is a UX gate only: everything shown is public chain data, and the
+     contracts' onlyOwner is what actually stops anyone else from changing a game. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'none'" />
+<link rel="stylesheet" href="game-ops.css" />
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js" integrity="sha384-6Zl0Pc8zjSz8KvmNeXRvUQgY4ryFb+BwDvKCmLYcBME0joAaru491tQgi9B7zsMM" crossorigin="anonymous"></script>
+<script src="i18n-dict.js"></script>
+<script src="i18n.js"></script>
+<script src="game-ops.js"></script>
+</head>
+<body>
+<div class="wrap wide">
+  <header class="top">
+    <img class="logo" src="gh-mascot.png" alt="" width="78" height="78" />
+    <div class="title"><span class="kicker">游戏大厅</span><h1>游戏管理</h1></div>
+    <span class="pill hidden" id="netPill"></span>
+    <span class="pill hidden mono" id="acctPill"></span>
+    <button id="connectBtn">连接钱包</button>
+    <button id="logoutBtn" class="ghost hidden">注销</button>
+    <nav><a href="ops.html">← 运营首页</a><a href="deploy.html">部署新游戏 →</a></nav>
+  </header>
+
+  <div id="needWallet" class="banner info">连接游戏 owner 的钱包，并切到游戏所在的链。</div>
+
+  <div id="main" class="hidden shell m-detail">
+    <aside class="side" aria-label="管理菜单">
+      <button type="button" class="sidegame" id="sideGame"></button>
+      <nav class="navlist">
+        <button type="button" class="navitem" id="pickNav" aria-selected="true"><span class="ni" style="background:#e8463c">▦</span><span class="nl">选择游戏</span><span class="chev">›</span></button>
+      </nav>
+      <nav class="navlist hidden" role="tablist" id="tabs">
+        <button type="button" role="tab" class="navitem" data-tab="overview" aria-selected="true"><span class="ni" style="background:#2f4fd1">◎</span><span class="nl">概况</span><span class="chev">›</span></button>
+        <button type="button" role="tab" class="navitem" data-tab="tokens"><span class="ni" style="background:#d99a00">$</span><span class="nl">代币与资金</span><span class="chev">›</span></button>
+        <button type="button" role="tab" class="navitem" data-tab="data"><span class="ni" style="background:#1f9d6b">▥</span><span class="nl">数据</span><span class="chev">›</span></button>
+        <button type="button" role="tab" class="navitem" data-tab="params"><span class="ni" style="background:#0e8fa8">◷</span><span class="nl">时间参数</span><span class="chev">›</span></button>
+        <button type="button" role="tab" class="navitem" data-tab="odds" id="oddsTabBtn"><span class="ni" style="background:#8e5bc9">%</span><span class="nl" id="oddsTabLbl">赔率</span><span class="chev">›</span></button>
+        <button type="button" role="tab" class="navitem" data-tab="access"><span class="ni" style="background:#c2410c">☰</span><span class="nl">名单</span><span class="chev">›</span></button>
+        <button type="button" role="tab" class="navitem" data-tab="version"><span class="ni" style="background:#4b5a86">↻</span><span class="nl">版本</span><span class="chev">›</span></button>
+        <button type="button" role="tab" class="navitem" data-tab="owner"><span class="ni" style="background:#6b4f2a">★</span><span class="nl">权限</span><span class="chev">›</span></button>
+      </nav>
+    </aside>
+
+    <div class="content">
+      <div class="mbar"><button type="button" class="mback" id="backBtn">‹ 返回</button><b id="mTitle"></b></div>
+
+      <section class="card" id="pickCard">
+        <h2><span class="step">1</span>选择要管理的游戏<button type="button" class="ghost hidden" id="backToGame"></button></h2>
+        <div id="mine"></div>
+        <div class="byaddr">
+          <span class="hint">或用 Router 地址打开</span>
+          <div class="row">
+            <input type="text" class="mono grow" id="routerInput" placeholder="游戏 Router 地址 0x…" />
+            <button class="ghost" id="openBtn">打开</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card hidden" id="gateCard">
+        <h2><span class="step">2</span>签名登录</h2>
+        <div id="gateBody"></div>
+      </section>
+
+      <div id="panel" class="hidden">
+        <section class="card gamehead" id="gameHead"></section>
+        <section class="card" data-pane="overview"><div id="overview"></div></section>
+        <section class="card hidden" data-pane="tokens">
+          <div id="tokenList"></div>
+          <div class="row">
+            <input type="text" class="mono grow" id="tokenInput" placeholder="加入 ERC20 代币地址 0x…" />
+            <button class="ghost" id="tokenAddBtn">加入代币</button>
+          </div>
+          <p class="hint" style="margin:8px 0 0">合约没有「允许清单」的查询函数，这里列出原生币、部署时设置的代币、链上 TokenAllowed 事件找到的代币，以及你手动加入的代币。</p>
+        </section>
+        <section class="card hidden" data-pane="data"><div id="dataPane"></div></section>
+        <section class="card hidden" data-pane="params"><div id="params"></div></section>
+        <section class="card hidden" data-pane="odds"><div id="odds"></div></section>
+        <section class="card hidden" data-pane="access"><div id="accessPane"></div></section>
+        <section class="card hidden" data-pane="version"><div id="versionPane"></div></section>
+        <section class="card hidden" data-pane="owner"><div id="ownerPane"></div></section>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="toast" class="hidden"></div>
+
+<script>
+"use strict";
+const G = window.GameOps;
+const { ethers } = window;
+const { NATIVE, esc, short } = G;
+const $ = (id) => document.getElementById(id);
+const st = { w: null, router: null, game: null, info: null, busy: false, tokens: [] };
+const SESSION_HOURS = 8;
+const MAGIC_1271 = "0x1626ba7e";
+
+function toast(msg, isErr = false) {
+  const t = $("toast");
+  t.textContent = msg; t.className = isErr ? "err" : "";
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.add("hidden"), isErr ? 7000 : 3500);
+}
+
+// ===================== connect & choose router =====================
+
+async function connect() {
+  try {
+    const w = await G.connectWallet("gameops_wallet");
+    if (!w) return toast("找不到钱包，请安装钱包扩充功能或在钱包 App 内打开本页。", true);
+    st.w = w;
+  } catch (e) { return toast(G.errMsg(e), true); }
+  $("connectBtn").classList.add("hidden");
+  $("acctPill").textContent = short(st.w.account); $("acctPill").classList.remove("hidden");
+  const chain = G.CHAINS[st.w.chainId];
+  $("netPill").textContent = chain ? chain.name : "chain " + st.w.chainId; $("netPill").classList.remove("hidden");
+  $("needWallet").classList.add("hidden"); $("main").classList.remove("hidden");
+  renderMine(); renderSide();
+  loadSiteRouters();
+  const qp = new URLSearchParams(location.search).get("router");
+  const last = G.lsGet(`gameops_last:${st.w.chainId}`, null);
+  const pick = qp && ethers.isAddress(qp) ? qp : last;
+  if (pick) { $("routerInput").value = pick; openRouter(pick); }
+}
+
+const myRouters = () => G.lsGet(`gameops_routers:${st.w.chainId}`, []);
+// Factories searched by 从链上查询: the trusted one (or this browser's) plus earlier releases.
+const scanFactories = () => [...new Set([G.KNOWN_FACTORIES[st.w.chainId] || G.lsGet(`gameops_factory:${st.w.chainId}`, null),
+  ...(G.OLDER_FACTORIES[st.w.chainId] || [])].filter(Boolean).map((a) => ethers.getAddress(a)))];
+
+// Routers the game pages on this site use: same-origin ../config.json routersV2, when served
+// by the game webserver (absent on a plain static host or file://).
+let siteRouters = null;
+async function loadSiteRouters() {
+  try {
+    const r = await fetch(new URL("../config.json", location.href), { cache: "no-store" });
+    const c = r.ok ? await r.json() : null;
+    siteRouters = c && Number(c.chainId) === st.w.chainId && c.routersV2 ? Object.entries(c.routersV2).filter(([, a]) => ethers.isAddress(a)) : [];
+  } catch { siteRouters = []; }
+  renderMine();
+}
+
+// Newest first by 创建时间; routers whose time is unknown (or still being looked up) last.
+const createdTs = (a, fallbackMs) => G.lsGet(createdKey(a), null)?.ts ?? (fallbackMs ? Math.floor(fallbackMs / 1000) : -1);
+const byCreated = (list, addr, fallback = () => 0) => [...list].sort((x, y) => createdTs(addr(y), fallback(y)) - createdTs(addr(x), fallback(x)));
+
+// Same letter + colour as the lobby tiles (index.html).
+const TILE = { ssp: ["剪", "#4aa9a3"], ninehalf: ["9", "#5f9a6e"], coin: ["正", "#c9a24a"], lucky: ["7", "#8e5bc9"], dice: ["骰", "#b5525c"],
+  blackjack: ["21", "#3f7fbf"], paigow: ["牌", "#a0673a"], fruit: ["果", "#c2410c"], zhajinhua: ["金", "#6b7fa8"], niuniu: ["牛", "#b8862b"] };
+const EXTRA_NAMES = { niuniu: "斗牛" };
+const gameName = (key) => G.gameByKey(key)?.name || EXTRA_NAMES[key] || key || "未知游戏";
+function tileHtml(key, big = false) {
+  const [c, bg] = TILE[key] || ["?", "#55607a"];
+  return `<span class="gtile${big ? " big" : ""}" style="background:${bg}" aria-hidden="true">${esc(c)}</span>`;
+}
+
+function renderMine() {
+  // One card per router: this site's config.json routers and this browser's deployments, newest first.
+  const all = new Map();
+  for (const [k, a] of siteRouters || []) all.set(a.toLowerCase(), { key: k, router: a, site: true });
+  for (const r of myRouters()) {
+    const k = r.router.toLowerCase(), prev = all.get(k);
+    all.set(k, { key: r.key || prev?.key, router: r.router, at: r.at, site: !!prev?.site });
+  }
+  const list = byCreated([...all.values()], (r) => r.router, (r) => r.at || 0);
+  const cur = st.router?.toLowerCase();
+  const known = scanFactories().length;
+  const card = (r) => `<button type="button" class="game gcard${r.router.toLowerCase() === cur ? " on" : ""}" data-open="${esc(r.router)}" title="${esc(r.router)}">
+        ${tileHtml(r.key)}<span class="gbody"><b>${esc(gameName(r.key))}</b><small class="mono">${esc(short(r.router))}</small>
+        ${createdCell(r.router)}</span></button>`;
+  // This site's routers first; the rest grouped by deployment: routers created within 30 minutes
+  // of each other (one deploy-page run) form one batch, newest batch first.
+  const groups = [];
+  const site = list.filter((r) => r.site);
+  if (site.length) groups.push({ title: `本站使用中（${site.length} 款）`, items: site });
+  for (const r of list.filter((x) => !x.site)) {
+    const ts = createdTs(r.router, r.at || 0), g = groups[groups.length - 1];
+    if (g && !g.site && ((ts > 0 && g.last > 0 && g.last - ts <= 1800) || (ts <= 0 && g.last <= 0))) { g.items.push(r); g.last = ts; }
+    else groups.push({ ts, last: ts, items: [r] });
+  }
+  if (site.length) groups[0].site = true;
+  for (const g of groups) if (!g.title) g.title = g.ts > 0 ? `${fmtTime(g.ts)} 部署` : "创建时间不明";
+  const openIdx = Math.max(0, groups.findIndex((g) => g.items.some((r) => r.router.toLowerCase() === cur)));
+  $("mine").innerHTML = (groups.length ? groups.map((g, i) => `<details class="dgroup"${i === 0 || i === openIdx ? " open" : ""}>
+      <summary><b>${esc(g.title)}</b><span class="hint">${g.site ? "这个网站的游戏页正在用的合约" : `${g.items.length} 款`}</span></summary>
+      <div class="games pick">${g.items.map(card).join("")}</div></details>`).join("")
+    : `<div class="hint">这个浏览器还没有部署纪录。可以从链上查询，或在下面输入 router 地址。</div>`) +
+    (known ? `<button class="ghost" id="scanBtn" style="margin-top:12px">从链上查询这个钱包部署的游戏</button>` : "");
+  fillCreated();
+}
+
+// 创建时间: the block of the router's GameDeployed log (any scanned factory), cached per
+// browser; "—" when no factory deployed it (or the node cannot search logs).
+const createdKey = (a) => `gameops_created:${st.w.chainId}:${a.toLowerCase()}`;
+function fmtTime(ts) {
+  const d = new Date(ts * 1000), p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function createdCell(a) {
+  const c = G.lsGet(createdKey(a), null);
+  const txt = c ? (c.ts ? fmtTime(c.ts) : "—") : "查询中…";
+  return `<span class="hint" data-created="${esc(a.toLowerCase())}" title="${c?.block ? "区块 " + c.block : ""}">创建 ${esc(txt)}</span>`;
+}
+const createdLookups = new Map();
+function lookupCreated(a) {
+  const k = a.toLowerCase();
+  if (!createdLookups.has(k)) createdLookups.set(k, (async () => {
+    const p = st.w.provider;
+    for (const factory of scanFactories()) {
+      const f = new ethers.Contract(factory, G.FACTORY_ABI, p);
+      const logs = await f.queryFilter(f.filters.GameDeployed(null, a, null), 0);
+      if (logs.length) {
+        const b = await p.getBlock(logs[0].blockNumber);
+        return { block: logs[0].blockNumber, ts: Number(b.timestamp) };
+      }
+    }
+    return { block: null, ts: null };
+  })().then((c) => { G.lsSet(createdKey(a), c); return c; }, (e) => { createdLookups.delete(k); throw e; }));
+  return createdLookups.get(k);
+}
+function fillCreated() {
+  for (const el of document.querySelectorAll("#mine [data-created]")) {
+    const a = el.dataset.created;
+    if (G.lsGet(createdKey(a), null)) continue;
+    // Cached now: render again so the lists take their final order (once per lookup).
+    if (createdLookups.has(a)) continue;
+    lookupCreated(a).then(() => renderMine()).catch(() => {
+      for (const x of document.querySelectorAll(`#mine [data-created="${a}"]`)) x.textContent = "创建时间查不到";
+    });
+  }
+}
+$("mine").onclick = async (e) => {
+  const o = e.target.closest("[data-open]");
+  if (o) { $("routerInput").value = o.dataset.open; await openRouter(o.dataset.open); return window.scrollTo({ top: 0, behavior: "smooth" }); }
+  if (e.target.id !== "scanBtn") return;
+  try {
+    const logs = [];
+    for (const factory of scanFactories()) {
+      const f = new ethers.Contract(factory, G.FACTORY_ABI, st.w.provider);
+      logs.push(...await f.queryFilter(f.filters.GameDeployed(null, null, st.w.account), 0));
+    }
+    const list = myRouters();
+    for (const l of logs) {
+      if (list.some((r) => r.router.toLowerCase() === l.args.router.toLowerCase())) continue;
+      list.push({ key: G.gameByKind(l.args.kind)?.key, router: l.args.router, owner: st.w.account, block: l.blockNumber, tokens: [], at: Date.now() });
+    }
+    G.lsSet(`gameops_routers:${st.w.chainId}`, list);
+    renderMine();
+    toast(`找到 ${logs.length} 个由这个钱包经 factory 部署的游戏`);
+  } catch (err) { toast("这个节点不支持从头查询事件，请直接输入 router 地址。（" + G.errMsg(err) + "）", true); }
+};
+$("openBtn").onclick = () => openRouter($("routerInput").value.trim());
+
+async function openRouter(addr) {
+  $("panel").classList.add("hidden"); $("gateCard").classList.add("hidden");
+  $("tabs").classList.add("hidden");
+  if (!ethers.isAddress(addr)) return toast("Router 地址格式不正确。", true);
+  const p = st.w.provider;
+  try {
+    if ((await p.getCode(addr)) === "0x") return toast(`chain ${st.w.chainId} 上这个地址没有合约。`, true);
+    const r = new ethers.Contract(addr, G.ROUTER_ABI, p);
+    const owner = await r.owner();
+    const det = await G.detectGame(p, addr);
+    st.router = ethers.getAddress(addr);
+    st.owner = owner;
+    st.det = det;
+    st.game = det.game;
+    G.lsSet(`gameops_last:${st.w.chainId}`, st.router);
+  } catch (e) { return toast("读取 router 失败：" + G.errMsg(e), true); }
+  renderMine(); renderSide();
+  $("pickCard").classList.add("hidden"); $("gateCard").classList.remove("hidden"); setNav("gate");
+  if (st.owner.toLowerCase() !== st.w.account.toLowerCase()) {
+    $("gateBody").innerHTML = `<div class="banner err">目前钱包 <span class="mono">${esc(st.w.account)}</span> 不是这个游戏的 owner。</div>
+      <p class="hint">owner 是 <span class="mono">${esc(st.owner)}</span>。请在钱包切换到 owner 账号。</p>`;
+    return;
+  }
+  if (await sessionValid()) return enterPanel();
+  renderGate();
+}
+
+// ===================== sign-in gate (EIP-4361) =====================
+// A UX gate: the page only opens for a wallet that proves, by signature, that it controls
+// the owner account. It is not access control (the data is public, onlyOwner guards
+// every change), which is why it can live entirely in the browser and work on any
+// static host.
+
+const sessionKey = () => `gameops_session:${st.w.chainId}:${st.w.account.toLowerCase()}`;
+function sessionGet() { try { return JSON.parse(sessionStorage.getItem(sessionKey()) || "null"); } catch { return null; } }
+function sessionSet(v) { try { v ? sessionStorage.setItem(sessionKey(), JSON.stringify(v)) : sessionStorage.removeItem(sessionKey()); } catch {} }
+
+function buildMessage(address, chainId, nonce, issuedAt, expiresAt) {
+  const http = location.protocol === "https:" || location.protocol === "http:";
+  if (!http) {
+    // file:// has no domain for EIP-4361; a plain message with the same fields.
+    return `V2 game admin panel sign-in (local file)\nAccount: ${address}\nChain ID: ${chainId}\nNonce: ${nonce}\nIssued At: ${issuedAt}\nExpiration Time: ${expiresAt}`;
+  }
+  return `${location.host} wants you to sign in with your Ethereum account:\n${address}\n\n` +
+    `Sign in to the V2 game admin panel. This does not send a transaction or cost gas.\n\n` +
+    `URI: ${location.origin}${location.pathname}\nVersion: 1\nChain ID: ${chainId}\nNonce: ${nonce}\nIssued At: ${issuedAt}\nExpiration Time: ${expiresAt}`;
+}
+
+// EOA owners: ecrecover. Contract-wallet owners: EIP-1271 isValidSignature.
+async function signatureValid(address, message, signature) {
+  try { if (ethers.verifyMessage(message, signature).toLowerCase() === address.toLowerCase()) return true; } catch {}
+  if ((await st.w.provider.getCode(address)) === "0x") return false;
+  try {
+    const c = new ethers.Contract(address, ["function isValidSignature(bytes32,bytes) view returns (bytes4)"], st.w.provider);
+    return (await c.isValidSignature(ethers.hashMessage(message), signature)) === MAGIC_1271;
+  } catch { return false; }
+}
+
+async function sessionValid() {
+  const s = sessionGet();
+  if (!s) return false;
+  const addr = ethers.getAddress(st.w.account);
+  const fieldsOk = s.address === addr && s.chainId === st.w.chainId && Date.parse(s.expiresAt) > Date.now() &&
+    s.message === buildMessage(addr, st.w.chainId, s.nonce, s.issuedAt, s.expiresAt);
+  if (!fieldsOk || !(await signatureValid(addr, s.message, s.signature))) { sessionSet(null); return false; }
+  return true;
+}
+
+function renderGate() {
+  $("gateBody").innerHTML = `<p style="margin-top:0">请用 owner 钱包签一段登录消息，确认是你本人才打开管理功能。签名<b>不会送出交易、不花 gas</b>，登录维持 ${SESSION_HOURS} 小时（关闭分页即失效）。</p>
+    <p class="hint">说明：这道签名是接口上的门槛。管理页显示的都是公开的链上数据；真正挡住其他人修改游戏的是合约的 onlyOwner 检查。</p>
+    <button class="big" id="signBtn">用钱包签名登录</button>`;
+  $("signBtn").onclick = signIn;
+}
+
+async function signIn() {
+  const addr = ethers.getAddress(st.w.account);
+  const nonce = ethers.hexlify(ethers.randomBytes(12)).slice(2);
+  const now = new Date();
+  const issuedAt = now.toISOString(), expiresAt = new Date(now.getTime() + SESSION_HOURS * 3600e3).toISOString();
+  const message = buildMessage(addr, st.w.chainId, nonce, issuedAt, expiresAt);
+  try {
+    const signature = await st.w.signer.signMessage(message);
+    if (!(await signatureValid(addr, message, signature))) return toast("签名验证失败。", true);
+    sessionSet({ address: addr, chainId: st.w.chainId, nonce, issuedAt, expiresAt, message, signature });
+    enterPanel();
+  } catch (e) { toast(G.errMsg(e), true); }
+}
+
+$("logoutBtn").onclick = () => { sessionSet(null); location.reload(); };
+
+// ===================== panel =====================
+
+function enterPanel() {
+  $("gateCard").classList.add("hidden");
+  $("logoutBtn").classList.remove("hidden");
+  if (!st.game) {
+    $("gateCard").classList.remove("hidden");
+    $("gateBody").innerHTML = `<div class="banner warn">无法辨识这个 router 是哪款游戏（impl 不是本页内附的版本）。请指定：</div>
+      <div class="row"><select id="kindSel">${G.GAMES.map((g) => `<option value="${g.key}">${esc(g.name)}</option>`).join("")}</select><button id="kindBtn">使用</button></div>`;
+    $("kindBtn").onclick = () => { st.game = G.gameByKey($("kindSel").value); enterPanel(); };
+    return;
+  }
+  $("panel").classList.remove("hidden"); $("tabs").classList.remove("hidden");
+  renderHead();
+  $("oddsTabBtn").classList.toggle("hidden", st.game.type !== "draw" && st.game.type !== "fruit" && st.game.type !== "zjh");
+  $("oddsTabLbl").textContent = st.game.type === "fruit" ? "概率" : "赔率";
+  showTab("overview");
+  refresh();
+}
+
+$("tabs").onclick = (e) => { const b = e.target.closest("[data-tab]"); if (b) showTab(b.dataset.tab); };
+// Settings-style navigation: the sidebar picks what the right side shows. On a phone only one
+// side is visible at a time (iOS style): the list, or the page with a back button.
+const VIEW_TITLE = { pick: "选择游戏", gate: "签名登录" };
+function setNav(name) {
+  $("pickNav").setAttribute("aria-selected", String(name === "pick" || name === "gate"));
+  for (const b of $("tabs").querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
+  const tab = $("tabs").querySelector(`[data-tab="${name}"] .nl`);
+  $("mTitle").textContent = tab ? tab.textContent : VIEW_TITLE[name] || "";
+  const picking = name === "pick" || name === "gate", ready = !$("tabs").classList.contains("hidden");
+  $("main").classList.toggle("picking", picking);
+  $("backBtn").classList.toggle("hidden", picking && !ready);
+  $("backToGame").classList.toggle("hidden", !(picking && ready && st.game));
+  if (st.game) $("backToGame").textContent = `回到${st.game.name} ›`;
+  $("main").classList.add("m-detail");
+}
+function showTab(name) {
+  st.lastTab = name;
+  $("pickCard").classList.add("hidden"); $("gateCard").classList.add("hidden"); $("panel").classList.remove("hidden");
+  for (const p of document.querySelectorAll("[data-pane]")) p.classList.toggle("hidden", p.dataset.pane !== name);
+  setNav(name);
+  if (name === "data") renderData();
+}
+function showPick() {
+  $("panel").classList.add("hidden"); $("gateCard").classList.add("hidden"); $("pickCard").classList.remove("hidden");
+  setNav("pick");
+}
+$("pickNav").onclick = () => showPick();
+$("sideGame").onclick = () => showPick();
+$("backToGame").onclick = () => showTab(st.lastTab || "overview");
+// Phone back: from a page to the list; from the game picker back to the current game's list.
+$("backBtn").onclick = () => {
+  if ($("main").classList.contains("picking")) showTab(st.lastTab || "overview");
+  $("main").classList.remove("m-detail"); window.scrollTo(0, 0);
+};
+
+function gameContract(runner = st.w.provider) {
+  const abi = [...G.COMMON_ABI, ...G.ACCESS_ABI, ...G.ABI_BY_TYPE[st.game.type], ...(G.ODDS_ABI[st.game.key] || [])];
+  return new ethers.Contract(st.router, abi, runner);
+}
+const routerContract = (runner = st.w.provider) => new ethers.Contract(st.router, G.ROUTER_ABI, runner);
+
+// Every owner action: one wallet confirmation, wait, re-read everything.
+async function act(label, fn) {
+  if (st.busy) { toast("上一个操作还在处理中，请稍候。", true); return false; }
+  st.busy = true;
+  document.body.style.cursor = "progress";
+  try {
+    toast(label + "：请在钱包确认…");
+    await G.sendAndWait(st.w.provider, fn, () => toast(label + "：已送出，等待确认…"));
+    toast(label + "：完成");
+    await refresh();
+    return true;
+  } catch (e) { toast(label + "失败：" + G.errMsg(e), true); return false; }
+  finally { st.busy = false; document.body.style.cursor = ""; }
+}
+
+async function refresh() {
+  const g = gameContract();
+  const type = st.game.type;
+  try {
+    const [owner, impl, paused, rounds] = await Promise.all([
+      routerContract().owner(), routerContract().implementation(), g.isPaused(), type === "fruit" ? g.spinCount() : g.roundCount()]);
+    const info = { owner, impl, paused, rounds };
+    if (type === "battle") {
+      [info.reveal, info.joinWindow, info.maxActive, info.active] = await Promise.all([g.revealWindow(), g.maxJoinWindow(), g.maxPlayerActiveRounds(), g.getActiveRounds()]);
+    } else if (type === "draw") {
+      [info.reveal, info.duration, info.cutoff, info.open, info.expired, info.bets] = await Promise.all([st.game.revealWindow === false ? null : g.revealWindow(), g.roundDuration(), g.betCutoff(), g.getOpenRounds(), g.getExpiredRounds(), g.betCount()]);
+    } else if (type === "fruit") {
+      info.settleable = await g.settleCursor().then((c) => g.getSettleableSpins(c, 200));
+    } else if (type === "zjh" || type === "niuniu") {
+      info.settleable = await g.settleCursor().then((c) => g.getSettleableRounds(c, 200));
+    } else {
+      [info.actionWindow, info.settleable] = await Promise.all([g.actionWindow(), g.settleCursor().then((c) => g.getSettleableRounds(c, 200))]);
+    }
+    // null: the impl predates the access lists (SPEC D17).
+    info.access = await g.accessMode().then(([deny, allow]) => ({ deny, allow }), () => null);
+    info.implName = (await G.implNameOf(st.w.provider, impl)).name;
+    [info.installed, info.routerChecks, info.latest] = await Promise.all([
+      G.describeImpl(st.w.provider, impl), G.routerChecksUpgrades(st.w.provider, st.router), G.latestRelease(st.game)]);
+    st.info = info;
+    if (owner.toLowerCase() !== st.w.account.toLowerCase()) { toast("owner 已变更，这个账号不再能管理此游戏。", true); return openRouter(st.router); }
+    await loadTokens();
+    renderHead(); renderOverview(); renderTokens(); renderParams(); renderOwner(); renderVersion(); renderAccess();
+    if (type === "draw" || type === "zjh") renderOdds();
+    if (type === "fruit") renderFruitOdds();
+  } catch (e) { toast("读取游戏状态失败：" + G.errMsg(e), true); }
+}
+
+// ---------- header ----------
+function statusPill(i) { return !i ? "" : i.paused ? `<span class="pill st warn">暂停中</span>` : `<span class="pill st ok">开放中</span>`; }
+function renderSide() {
+  $("sideGame").innerHTML = st.game
+    ? `${tileHtml(st.game.key)}<span class="sgt"><b>${esc(st.game.name)}</b><small class="mono">${esc(short(st.router))}</small></span>${statusPill(st.info)}`
+    : st.router ? `<span class="gtile" style="background:#55607a">?</span><span class="sgt"><b>未辨识的游戏</b><small class="mono">${esc(short(st.router))}</small></span>`
+    : `<span class="gtile" style="background:#55607a">?</span><span class="sgt"><b>尚未选择游戏</b><small>从右边挑一款</small></span>`;
+}
+function renderHead() {
+  const i = st.info;
+  const ver = i?.installed?.label ? `<span class="pill">${esc(i.installed.label)}</span>` : "";
+  $("gameHead").innerHTML = `${tileHtml(st.game.key, true)}
+    <h2>${esc(st.game.name)}</h2>
+    <p class="hint">${esc(GAME_BLURB[st.game.type] || "")}</p>
+    <div class="row ghmeta">${statusPill(i)}${ver}<span class="mono hint" title="${esc(st.router)}">${esc(short(st.router))}</span></div>`;
+  renderSide();
+}
+const GAME_BLURB = { battle: "对战类：玩家与庄家一对一。", draw: "开奖类：每局固定时间开奖。", blackjack: "玩家与庄家一对一，要牌／停牌。",
+  fruit: "机台类：玩家自己转盘，下注当下的区块决定结果。", zjh: "玩家与电脑各 3 张直接比牌。", niuniu: "玩家与庄家各 5 张比牛，开局先付押注 5 倍保证金。" };
+
+// ---------- overview ----------
+function updateBadge() {
+  const i = st.info, cur = i.installed.version, latest = i.latest?.version;
+  if (!latest) return "";
+  if (cur == null || G.cmpSemver(cur, latest) < 0) return ` <span class="warn">　可升级到 v${esc(latest)}</span> <a href="#" data-goto="version">查看</a>`;
+  if (G.cmpSemver(cur, latest) === 0) return ` <span class="ok">　已是最新版</span>`;
+  return ` <span class="hint">　比本页内附的 v${esc(latest)} 新</span>`;
+}
+$("overview").addEventListener("click", (e) => {
+  const a = e.target.closest("[data-goto]"); if (a) { e.preventDefault(); return showTab(a.dataset.goto); }
+  const w = e.target.closest("[data-wdgo], [data-fund]"); if (!w) return;
+  showTab("tokens");
+  const box = $("tokenList").querySelector(`.tok[data-i="${w.dataset.wdgo ?? w.dataset.fund}"]`); if (!box) return;
+  if (w.dataset.wdgo != null) box.querySelector('[data-a="max"]').click();
+  const input = box.querySelector(w.dataset.wdgo != null ? '[data-in="wd"]' : '[data-in="fund"]');
+  input.scrollIntoView({ behavior: "smooth", block: "center" }); input.focus();
+});
+function renderOverview() {
+  const i = st.info, type = st.game.type;
+  const roundsTxt = { battle: () => `，进行中 ${i.active.length} 局`, draw: () => `，未开奖 ${i.open.length} 局，可推进 ${i.expired.length} 局，累计 ${i.bets} 注`,
+    blackjack: () => `，可结算 ${i.settleable.length} 局`, fruit: () => `，可结算 ${i.settleable.length} 局`, zjh: () => `，可结算 ${i.settleable.length} 局`, niuniu: () => `，可结算 ${i.settleable.length} 局` }[type]();
+  const actions = {
+    battle: () => `<button class="ghost" id="settleBtn" ${i.active.length ? "" : "disabled"}>结算过期局</button><span class="hint">只会结算已过期的局；平常玩家开局时会顺手结算。</span>`,
+    draw: () => `<button class="ghost" id="expireBtn" ${i.expired.length ? "" : "disabled"}>推进可开奖／过期的局（${i.expired.length}）</button><span class="hint">平常玩家下注时会顺手推进。</span>`,
+    blackjack: () => `<button class="ghost" id="settleBtn" ${i.settleable.length ? "" : "disabled"}>结算可结算的局（${i.settleable.length}）</button><span class="hint">打完或逾时的局；平常玩家开局时会顺手结算。</span>`,
+    zjh: () => `<button class="ghost" id="settleBtn" ${i.settleable.length ? "" : "disabled"}>结算可结算的局（${i.settleable.length}）</button><span class="hint">平常游戏钱包会马上结算，玩家下一局也会顺手结算。</span>`,
+    niuniu: () => `<button class="ghost" id="settleBtn" ${i.settleable.length ? "" : "disabled"}>结算可结算的局（${i.settleable.length}）</button><span class="hint">平常游戏钱包会马上结算，玩家下一局也会顺手结算。</span>`,
+    fruit: () => `<button class="ghost" id="settleBtn" ${i.settleable.length ? "" : "disabled"}>结算已开出的转盘（${i.settleable.length}）</button><span class="hint">平常游戏钱包会马上结算，玩家下一次转盘也会顺手结算。</span>`,
+  }[type]();
+  $("overview").innerHTML = `<div class="kpis">
+    <div class="kpi"><span class="k">状态</span><b class="${i.paused ? "warn" : "ok"}">${i.paused ? "暂停中" : "开放中"}</b>
+      <button class="${i.paused ? "" : "danger"}" id="pauseBtn">${i.paused ? "恢复开放" : "暂停游戏"}</button></div>
+    <div class="kpi"><span class="k">已安装版本</span><b>${esc(i.installed.label || "未知")}</b><small>${updateBadge()}</small></div>
+    <div class="kpi"><span class="k">累计局数</span><b>${esc(String(i.rounds))}</b><small>${esc(roundsTxt.replace(/^，/, ""))}</small></div>
+  </div>
+  <h3 class="sub">庄家资金</h3>
+  <div class="funds">${st.tokens.filter((t) => t.allowed || t.avail > 0n).map((t, n) => `<div class="fund">
+      <span class="k">${esc(t.info.symbol)}${t.allowed ? "" : "（未开放）"}</span><b>${esc(G.fmt(t.avail, t.info))}</b>
+      <span class="row" style="gap:6px"><button class="ghost" data-fund="${st.tokens.indexOf(t)}">注资</button><button class="danger" data-wdgo="${st.tokens.indexOf(t)}" ${t.avail > 0n ? "" : "disabled"}>提现</button></span></div>`).join("") || `<p class="hint">没有代币。</p>`}</div>
+  <p class="hint" style="margin:6px 0 0">可提现的是「庄家可用资金」；还没开奖、结算的注单所预留的资金要等结算后才能提。</p>
+  <div class="row" style="margin:12px 0 4px">${actions}</div>
+  <p class="hint">暂停后玩家不能开新局或下注；进行中的局照常开奖、结算、领奖。</p>
+  <h3 class="sub">合约信息</h3>
+  <table class="kv">
+    <tr><td>游戏</td><td>${esc(st.game.name)}</td></tr>
+    <tr><td>Router</td><td class="mono">${esc(st.router)}</td></tr>
+    <tr><td>Impl</td><td class="mono">${esc(i.impl)}</td></tr>
+    <tr><td>Owner</td><td class="mono">${esc(i.owner)}</td></tr>
+  </table>`;
+  $("pauseBtn").onclick = () => {
+    if (!i.paused && !confirm("暂停游戏？玩家将不能开新局或下注。")) return;
+    act(i.paused ? "恢复开放" : "暂停游戏", () => (i.paused ? gameContract(st.w.signer).unpause() : gameContract(st.w.signer).pause()));
+  };
+  $("settleBtn")?.addEventListener("click", () => act("结算过期局", () => {
+    const g = gameContract(st.w.signer), ids = [...(i.active || i.settleable)].slice(0, 100);
+    return type === "fruit" ? g.settleSpins(ids) : g.settleRounds(ids);
+  }));
+  $("expireBtn")?.addEventListener("click", () => act("推进过期局", () => gameContract(st.w.signer).expireRounds([...i.expired].slice(0, 50))));
+}
+
+// ---------- data: activity and revenue from the router's own events ----------
+// Read in the browser with eth_getLogs over the chosen period (no indexer, no server).
+// Players = addresses that placed a bet (not the game wallet that sends reveals/claims).
+// Revenue = player stakes - payouts to players (refunds come back as payouts, so they net out).
+const BET_SIG = {
+  coin: "event BetPlaced(uint256 indexed id, uint256 indexed roundId, address indexed player, uint8 side, address token, uint256 amount, uint256 payout)",
+  lucky: "event BetPlaced(uint256 indexed id, uint256 indexed roundId, address indexed player, uint8 pick, address token, uint256 amount, uint256 payout)",
+  dice: "event BetPlaced(uint256 indexed id, uint256 indexed roundId, address indexed player, uint8 kind, uint8 number, address token, uint256 amount, uint256 payout)",
+  paigow: "event BetPlaced(uint256 indexed id, uint256 indexed roundId, address indexed player, address token, uint256 amount, uint256 payout)",
+  // Battle games also log the house seat as RoundBetPlaced(placer = the router): use RoundCreated.
+  ssp: "event RoundCreated(uint256 indexed id, address indexed player, uint8 maxPlayerCnt, address indexed token, uint256 amount)",
+  ninehalf: "event RoundCreated(uint256 indexed id, address indexed player, uint8 maxPlayerCnt, address indexed token, uint256 amount)",
+  blackjack: "event RoundCreated(uint256 indexed id, address indexed player, address indexed token, uint256 amount, address delegate)",
+  zhajinhua: "event RoundCreated(uint256 indexed id, address indexed player, address indexed token, uint256 amount, uint256 houseStake, uint32 multiplierBps)",
+  fruit: "event SpinPlaced(uint256 indexed id, address indexed player, address indexed token, uint256 amount, uint128[8] bets)",
+  // Niuniu takes a deposit of 5x the stake and refunds the rest at settlement (as a Payout):
+  // count the deposit as money in, so stake - payout stays the house's gross.
+  niuniu: "event RoundCreated(uint256 indexed id, address indexed player, address indexed token, uint256 stake, uint256 amount)",
+};
+const PAY_SIGS = ["event Payout(uint256 indexed id, address indexed player, address indexed token, uint256 amount)",
+  "event PayoutDeferred(uint256 indexed id, address indexed player, address indexed token, uint256 amount)"];
+const FRUIT_PAY = "event PayoutCredited(uint256 indexed id, address indexed player, address indexed token, uint256 amount)";
+const HOUSE_SIGS = ["event HouseFunded(address indexed from, address indexed token, uint256 amount)",
+  "event HouseWithdrawn(address indexed to, address indexed token, uint256 amount)"];
+const DATA_RANGES = [7, 30, 90];
+st.dataDays = 30; st.dataCache = {}; st.dataTok = null;
+
+const dayKey = (ts) => { const d = new Date(ts * 1000), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+
+async function blockAtTime(p, ts, latest) {
+  let lo = 0, hi = latest.number;
+  if (Number(latest.timestamp) <= ts) return hi;
+  const tsOf = async (n) => Number((await p.getBlock(n)).timestamp);
+  if ((await tsOf(0)) >= ts) return 0;
+  while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); if ((await tsOf(mid)) < ts) lo = mid; else hi = mid; }
+  return hi;
+}
+
+async function scanData(days, onProgress) {
+  const p = st.w.provider, key = st.game.key;
+  const sigs = [BET_SIG[key], ...PAY_SIGS, ...(key === "fruit" ? [FRUIT_PAY] : []), ...HOUSE_SIGS];
+  const iface = new ethers.Interface(sigs);
+  const topics = [sigs.map((x) => iface.getEvent(x.slice(6, x.indexOf("("))).topicHash)];
+  const latest = await p.getBlock("latest");
+  const now = Number(latest.timestamp);
+  let from = await blockAtTime(p, now - days * 86400, latest);
+  const created = G.lsGet(createdKey(st.router), null);
+  if (created?.block) from = Math.max(from, created.block);
+  const to = latest.number, raw = [];
+  const tsCache = new Map([[to, now]]);
+  const tsOf = async (n) => { if (!tsCache.has(n)) tsCache.set(n, Number((await p.getBlock(n)).timestamp)); return tsCache.get(n); };
+  let step = 5000;
+  for (let a = from; a <= to;) {
+    const b = Math.min(to, a + step - 1);
+    let logs;
+    try { logs = await p.getLogs({ address: st.router, topics, fromBlock: a, toBlock: b }); }
+    catch (e) { if (step <= 100) throw e; step = Math.max(100, Math.floor(step / 2)); continue; }
+    if (logs.length) {
+      const [ta, tb] = await Promise.all([tsOf(a), tsOf(b)]);
+      for (const l of logs) raw.push({ l, ts: b === a ? ta : Math.round(ta + (l.blockNumber - a) * (tb - ta) / (b - a)) });
+    }
+    a = b + 1;
+    if (step < 50000 && logs.length < 2000) step *= 2;
+    onProgress(to === from ? 1 : (Math.min(a, to) - from) / (to - from));
+  }
+  // Few distinct blocks: exact timestamps instead of the interpolated ones.
+  const blocks = [...new Set(raw.map((r) => r.l.blockNumber))];
+  if (blocks.length <= 300) {
+    for (let i = 0; i < blocks.length; i += 8) await Promise.all(blocks.slice(i, i + 8).map(tsOf));
+    for (const r of raw) r.ts = tsCache.get(r.l.blockNumber);
+  }
+  const recs = [];
+  for (const { l, ts } of raw) {
+    const ev = iface.parseLog(l); if (!ev) continue;
+    const kind = ev.name === "HouseFunded" ? "fund" : ev.name === "HouseWithdrawn" ? "wd" : /^Payout/.test(ev.name) ? "pay" : "bet";
+    const who = kind === "fund" ? ev.args.from : kind === "wd" ? ev.args.to : ev.args.player;
+    recs.push({ kind, ts, who: who.toLowerCase(), token: ethers.getAddress(ev.args.token), amount: ev.args.amount });
+  }
+  return { recs, now, from, to, days };
+}
+
+function aggregate(d) {
+  const tokens = new Map(), daily = new Map(), active = { d1: new Set(), d7: new Set(), d30: new Set() }, players = new Set();
+  const tok = (a) => { if (!tokens.has(a)) tokens.set(a, { bet: 0n, pay: 0n, fund: 0n, wd: 0n, bets: 0 }); return tokens.get(a); };
+  const today = dayKey(d.now);
+  for (const r of d.recs) {
+    const t = tok(r.token);
+    if (r.kind === "fund") { t.fund += r.amount; continue; }
+    if (r.kind === "wd") { t.wd += r.amount; continue; }
+    const k = dayKey(r.ts);
+    if (!daily.has(k)) daily.set(k, { players: new Set(), bets: 0, tok: new Map() });
+    const day = daily.get(k);
+    const dt = day.tok.get(r.token) || { bet: 0n, pay: 0n }; day.tok.set(r.token, dt);
+    if (r.kind === "bet") {
+      t.bet += r.amount; t.bets++; dt.bet += r.amount; day.bets++; day.players.add(r.who); players.add(r.who);
+      if (k === today) active.d1.add(r.who);
+      if (r.ts > d.now - 7 * 86400) active.d7.add(r.who);
+      if (r.ts > d.now - 30 * 86400) active.d30.add(r.who);
+    } else { t.pay += r.amount; dt.pay += r.amount; }
+  }
+  return { tokens, daily, active, players };
+}
+
+const tokInfo = (a) => st.tokens.find((t) => t.info.address.toLowerCase() === a.toLowerCase())?.info || { address: a, symbol: short(a), decimals: 18 };
+const fmtSigned = (v, info) => (v < 0n ? "−" + G.fmt(-v, info) : G.fmt(v, info));
+
+function barChart(vals, labels, color) {
+  const max = Math.max(1, ...vals.map((v) => Math.abs(v))), w = 100 / Math.max(1, vals.length);
+  return `<svg class="chart" viewBox="0 0 100 40" preserveAspectRatio="none" role="img">` + vals.map((v, i) => {
+    const h = Math.abs(v) / max * 36;
+    return `<rect x="${i * w + w * .12}" y="${v >= 0 ? 38 - h : 38}" width="${w * .76}" height="${Math.max(h, .4)}" fill="${v >= 0 ? color : "#e8463c"}"><title>${esc(labels[i])}</title></rect>`;
+  }).join("") + `<line x1="0" x2="100" y1="38" y2="38" stroke="rgba(247,233,200,.25)" stroke-width=".3"/></svg>`;
+}
+
+async function renderData(force = false) {
+  const days = st.dataDays, ck = `${st.router}:${days}`;
+  const head = `<div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <div class="seg" role="group" aria-label="期间">${DATA_RANGES.map((n) => `<button type="button" data-days="${n}" aria-pressed="${n === days}">近 ${n} 天</button>`).join("")}</div>
+      <button class="ghost" id="dataRefresh">重新读取</button></div>`;
+  const d = st.dataCache[ck];
+  if (!d || force) {
+    $("dataPane").innerHTML = head + `<div class="banner info" id="dataProg">从链上读取近 ${days} 天的事件…</div>`;
+    try {
+      st.dataCache[ck] = await scanData(days, (f) => { const el = $("dataProg"); if (el) el.textContent = `从链上读取近 ${days} 天的事件… ${Math.round(f * 100)}%`; });
+    } catch (e) {
+      $("dataPane").innerHTML = head + `<div class="banner err">读取事件失败：${esc(G.errMsg(e))}。钱包连的节点可能不支持这么大范围的查询，请改短期间再试。</div>`;
+      return;
+    }
+    if (st.dataDays !== days || !$("panel") || document.querySelector('[data-pane="data"]').classList.contains("hidden")) return;
+  }
+  const res = st.dataCache[ck], agg = aggregate(res);
+  const toks = [...agg.tokens.keys()];
+  if (!st.dataTok || !toks.includes(st.dataTok)) st.dataTok = toks[0] || null;
+  const dayKeys = []; for (let t = res.now - (days - 1) * 86400; t <= res.now + 1; t += 86400) dayKeys.push(dayKey(t));
+  const uniqDays = [...new Set(dayKeys)];
+  const sel = st.dataTok, info = sel ? tokInfo(sel) : null;
+  const dauVals = uniqDays.map((k) => agg.daily.get(k)?.players.size || 0);
+  const ggrVals = uniqDays.map((k) => { const x = agg.daily.get(k)?.tok.get(sel); return x ? Number(ethers.formatUnits(x.bet - x.pay, info.decimals)) : 0; });
+  const kpi = (k, v, note = "") => `<div class="kpi"><span class="k">${k}</span><b>${v}</b>${note ? `<small>${note}</small>` : ""}</div>`;
+  const tokRows = toks.map((a) => { const t = agg.tokens.get(a), i = tokInfo(a), ggr = t.bet - t.pay;
+    const rtp = t.bet ? (Number(t.pay * 10000n / t.bet) / 100).toFixed(2) + "%" : "—";
+    return `<tr><td><b>${esc(i.symbol)}</b></td><td>${t.bets}</td><td>${esc(G.fmt(t.bet, i))}</td><td>${esc(G.fmt(t.pay, i))}</td>
+      <td class="${ggr < 0n ? "err" : "ok"}">${esc(fmtSigned(ggr, i))}</td><td>${rtp}</td><td>${esc(G.fmt(t.fund, i))}</td><td>${esc(G.fmt(t.wd, i))}</td></tr>`; }).join("");
+  const dailyRows = [...uniqDays].reverse().filter((k) => agg.daily.get(k)?.bets).map((k) => { const x = agg.daily.get(k), y = x?.tok.get(sel);
+    return `<tr><td>${k}</td><td>${x?.players.size || 0}</td><td>${x?.bets || 0}</td><td>${y ? esc(G.fmt(y.bet, info)) : "—"}</td><td>${y ? esc(G.fmt(y.pay, info)) : "—"}</td>
+      <td class="${y && y.bet < y.pay ? "err" : ""}">${y ? esc(fmtSigned(y.bet - y.pay, info)) : "—"}</td></tr>`; }).join("");
+  $("dataPane").innerHTML = head + `<div class="kpis">
+      ${kpi("日活（今天）", agg.active.d1.size)}
+      ${kpi("周活（近 7 天）", agg.active.d7.size)}
+      ${kpi("月活（近 30 天）", days >= 30 ? agg.active.d30.size : "—", days >= 30 ? "" : "选「近 30 天」以上才算得出")}
+      ${kpi(`期间玩家`, agg.players.size, `近 ${days} 天下过注的不同钱包`)}
+    </div>
+    <h3 class="sub">收入（近 ${days} 天）</h3>
+    ${toks.length ? `<div class="tablewrap"><table class="grid"><thead><tr><th>代币</th><th>注数</th><th>玩家下注</th><th>派彩</th><th>庄家毛利</th><th>返还率</th><th>注资</th><th>提现</th></tr></thead><tbody>${tokRows}</tbody></table></div>`
+      : `<p class="hint">这段期间没有下注。</p>`}
+    ${sel ? `<h3 class="sub">每日趋势</h3>
+      ${toks.length > 1 ? `<div class="seg" style="margin-bottom:10px">${toks.map((a) => `<button type="button" data-dtok="${a}" aria-pressed="${a === sel}">${esc(tokInfo(a).symbol)}</button>`).join("")}</div>` : ""}
+      <div class="charts">
+        <div><span class="k">每日活跃玩家</span>${barChart(dauVals, uniqDays.map((k, i) => `${k}：${dauVals[i]} 人`), "#5fe0a6")}</div>
+        <div><span class="k">每日庄家毛利（${esc(info.symbol)}）</span>${barChart(ggrVals, uniqDays.map((k, i) => `${k}：${ggrVals[i]}`), "#ffc21a")}</div>
+      </div>
+      <div class="tablewrap" style="margin-top:12px"><table class="grid"><thead><tr><th>日期</th><th>活跃玩家</th><th>注数</th><th>下注（${esc(info.symbol)}）</th><th>派彩</th><th>毛利</th></tr></thead><tbody>${dailyRows || `<tr><td colspan="6" class="hint">这段期间没有下注。</td></tr>`}</tbody></table></div><p class="hint" style="margin:6px 0 0">明细只列有下注的日子。</p>
+      <div class="row" style="margin-top:10px"><button class="ghost" id="dataCsv">下载每日报表 CSV</button></div>` : ""}
+    <p class="hint" style="margin-top:12px">直接从链上事件计算（区块 ${res.from}～${res.to}，日期依浏览器时区）。玩家＝下注的钱包；毛利＝玩家下注 − 派彩（退款算在派彩里）；未开奖的注单尚未派彩，所以最近一天的毛利可能偏高。</p>`;
+}
+
+$("dataPane").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.days) { st.dataDays = Number(b.dataset.days); return renderData(); }
+  if (b.dataset.dtok) { st.dataTok = b.dataset.dtok; return renderData(); }
+  if (b.id === "dataRefresh") return renderData(true);
+  if (b.id === "dataCsv") {
+    const res = st.dataCache[`${st.router}:${st.dataDays}`], agg = aggregate(res);
+    const lines = [["date", "game", "router", "active_players", "bets", "token", "staked", "paid", "house_gross"].join(",")];
+    for (const [k, x] of [...agg.daily.entries()].sort()) for (const [a, y] of x.tok) {
+      const i = tokInfo(a), u = (v) => ethers.formatUnits(v, i.decimals);
+      lines.push([k, st.game.key, st.router, x.players.size, x.bets, i.symbol, u(y.bet), u(y.pay), u(y.bet - y.pay)].join(","));
+    }
+    const url = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/csv" }));
+    const a = document.createElement("a"); a.href = url; a.download = `${st.game.key}-${st.dataDays}d.csv`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+});
+
+// ---------- tokens ----------
+const extraTokensKey = () => `gameops_tokens:${st.w.chainId}:${st.router.toLowerCase()}`;
+
+async function loadTokens() {
+  const set = new Map([[NATIVE, true]]);
+  const reg = G.lsGet(`gameops_routers:${st.w.chainId}`, []).find((r) => r.router.toLowerCase() === st.router.toLowerCase());
+  for (const a of reg?.tokens || []) set.set(ethers.getAddress(a), true);
+  for (const a of G.lsGet(extraTokensKey(), [])) set.set(ethers.getAddress(a), true);
+  if (!st.logTokens) {
+    st.logTokens = [];
+    try {
+      const g = gameContract();
+      const logs = await g.queryFilter(g.filters.TokenAllowed(), reg?.block ?? 0);
+      st.logTokens = [...new Set(logs.map((l) => ethers.getAddress(l.args.token)))];
+    } catch {}
+  }
+  for (const a of st.logTokens) set.set(a, true);
+  const g = gameContract();
+  st.tokens = await Promise.all([...set.keys()].map(async (a) => {
+    const info = await G.tokenInfo(st.w.provider, st.w.chainId, a).catch(() => ({ address: a, symbol: "?", decimals: 18 }));
+    const t = { info, allowed: await g.isTokenAllowed(a), avail: await g.availableLiquidity(a) };
+    // cap: null on battle impls before v1.0.2 (no maxStakeCap).
+    if (st.game.type === "fruit") [t.minStake, t.cap, t.symbolCap] = await Promise.all([g.minStake(a), g.maxStakeCap(a), g.maxSymbolStake(a)]);
+    else if (hasStake()) [t.minStake, t.maxStake, t.cap] = await Promise.all([g.minStake(a), g.maxStake(a), g.maxStakeCap(a).catch(() => null)]);
+    else {
+      const [lim, reserved, pending] = await Promise.all([g.betLimits(a), g.reservedLiquidity(a), g.pendingWithdrawalTotal(a)]);
+      Object.assign(t, { minBet: lim[0], maxBet: lim[1], reserved, pending });
+    }
+    return t;
+  }));
+}
+
+const hasStake = () => st.game.type !== "draw";
+
+function renderTokens() {
+  const stake = hasStake(), fruit = st.game.type === "fruit";
+  const f = (v, t) => G.fmt(v, t.info);
+  const u = (v, t) => { const s = ethers.formatUnits(v, t.info.decimals); return s.endsWith(".0") ? s.slice(0, -2) : s; };
+  $("tokenList").innerHTML = st.tokens.map((t, i) => {
+    const stats = [`<div class="stat main"><span class="k">庄家可用资金</span><b>${esc(f(t.avail, t))}</b></div>`];
+    if (fruit) {
+      stats.push(`<div class="stat"><span class="k">单一图案上限</span><b>${t.symbolCap ? esc(f(t.symbolCap, t)) : `<span class="warn">未设置（不能开放）</span>`}</b></div>`);
+      stats.push(`<div class="stat"><span class="k">单笔最多赔付（押满上限的 BAR）</span><b>${esc(f(t.symbolCap * G.FRUIT_MAX_MULTIPLIER, t))}</b></div>`);
+    } else if (stake) stats.push(`<div class="stat"><span class="k">目前可押上限</span><b>${esc(f(t.maxStake, t))}</b></div>`);
+    else stats.push(`<div class="stat"><span class="k">已预留（未开奖注单最差赔付）</span><b>${esc(f(t.reserved, t))}</b></div>`,
+      `<div class="stat"><span class="k">待领取的转账失败款</span><b>${esc(f(t.pending, t))}</b></div>`);
+    const lowWarn = fruit && t.symbolCap && t.avail < t.symbolCap * (G.FRUIT_MAX_MULTIPLIER - 1n)
+      ? `<div class="banner warn">庄家可用资金低于上限的 199 倍，押满上限的 BAR 会被拒。</div>` : "";
+    const limits = stake
+      ? `<div class="row"><label class="field">最低押注<input type="text" data-in="minStake" value="${esc(u(t.minStake, t))}"></label><button class="ghost" data-a="minStake">设置</button></div>
+        ${t.cap == null ? "" : `<div class="row"><label class="field">单局上限（0 = 不限）<input type="text" data-in="cap" value="${esc(u(t.cap, t))}"></label><button class="ghost" data-a="cap">设置</button></div>`}
+        ${fruit ? `<div class="row"><label class="field">单一图案上限（必填）<input type="text" data-in="symbolCap" value="${esc(u(t.symbolCap, t))}"></label><button class="ghost" data-a="symbolCap">设置</button></div>` : ""}`
+      : `<div class="row"><label class="field">单注下限（0 = 不限）<input type="text" data-in="minBet" value="${esc(u(t.minBet, t))}"></label>
+           <label class="field">单注上限（0 = 不限）<input type="text" data-in="maxBet" value="${esc(u(t.maxBet, t))}"></label></div>
+         <div class="row"><button class="ghost" data-a="limits">设置上下限</button></div>`;
+    return `<div class="tok" data-i="${i}">
+    <div class="head"><span class="tokname"><b>${esc(t.info.symbol)}</b> <span class="hint mono">${t.info.native ? "原生币" : esc(t.info.address)}</span></span>
+      <span class="row" style="gap:8px">${t.allowed ? `<span class="pill st ok">开放下注</span>` : `<span class="pill st">未开放</span>`}
+      <button class="ghost" data-a="toggle">${t.allowed ? "停止开放" : "开放下注"}</button></span></div>
+    <div class="stats">${stats.join("")}</div>${lowWarn}
+    <div class="tokgrid">
+      <div class="sub"><h4>下注限制</h4>${limits}</div>
+      <div class="sub"><h4>注资</h4><div class="row"><label class="field">注资金额<input type="text" data-in="fund" placeholder="0"></label><button data-a="fund">注资</button></div>
+        <p class="hint" style="margin:6px 0 0">从你的钱包转入庄家资金。</p></div>
+      <div class="sub"><h4>提现</h4>
+        <div class="row"><label class="field">提现金额<input type="text" data-in="wd" placeholder="0"></label><button class="ghost" data-a="max">全部</button></div>
+        <div class="row" style="margin-top:8px"><label class="field">收款地址<input type="text" class="mono" data-in="to" value="${esc(st.w.account)}"></label></div>
+        <div class="row" style="margin-top:8px"><button class="danger" data-a="withdraw">提现</button></div></div>
+    </div></div>`;
+  }).join("") || `<div class="hint">没有代币。</div>`;
+}
+
+$("tokenList").onclick = async (e) => {
+  const b = e.target.closest("[data-a]"); if (!b) return;
+  const box = b.closest(".tok"), t = st.tokens[Number(box.dataset.i)];
+  const val = (k) => box.querySelector(`[data-in="${k}"]`).value;
+  const g = gameContract(st.w.signer), sym = t.info.symbol;
+  try {
+    switch (b.dataset.a) {
+      case "toggle":
+        if (!t.allowed && hasStake() && t.minStake === 0n) return toast("请先设置最低押注，再开放这个代币。", true);
+        if (!t.allowed && st.game.type === "fruit" && t.symbolCap === 0n) return toast("请先设置单一图案上限，再开放这个代币。", true);
+        return act(t.allowed ? `停止开放 ${sym}` : `开放 ${sym}`, () => g.setTokenAllowed(t.info.address, !t.allowed));
+      case "minStake": {
+        const v = G.parseAmount(val("minStake"), t.info.decimals, "最低押注");
+        if (v === 0n) return toast("最低押注必须大于 0。", true);
+        if (t.cap && v > t.cap) return toast("最低押注不能高于单局上限。", true);
+        return act(`设置 ${sym} 最低押注`, () => g.setMinStake(t.info.address, v));
+      }
+      case "cap": {
+        const v = G.parseAmount(val("cap"), t.info.decimals, "单局上限");
+        if (v !== 0n && v < t.minStake) return toast("单局上限不能低于最低押注（0 = 不限）。", true);
+        return act(`设置 ${sym} 单局上限`, () => g.setMaxStake(t.info.address, v));
+      }
+      case "symbolCap": {
+        const v = G.parseAmount(val("symbolCap"), t.info.decimals, "单一图案上限");
+        if (v === 0n) return toast("单一图案上限必须大于 0。", true);
+        return act(`设置 ${sym} 单一图案上限`, () => g.setMaxSymbolStake(t.info.address, v));
+      }
+      case "limits": {
+        const lo = G.parseAmount(val("minBet"), t.info.decimals, "单注下限"), hi = G.parseAmount(val("maxBet"), t.info.decimals, "单注上限");
+        if (hi !== 0n && lo > hi) return toast("单注下限不能大于上限。", true);
+        return act(`设置 ${sym} 单注限额`, () => g.setBetLimits(t.info.address, lo, hi));
+      }
+      case "fund": {
+        const v = G.parseAmount(val("fund"), t.info.decimals, "注资金额");
+        if (v === 0n) return toast("请输入注资金额。", true);
+        if (t.info.native) return act(`注资 ${G.fmt(v, t.info)}`, () => g.fundHouse(NATIVE, v, { value: v }));
+        const erc = new ethers.Contract(t.info.address, G.ERC20_ABI, st.w.signer);
+        if ((await erc.allowance(st.w.account, st.router)) < v && !(await act(`授权 ${sym}`, () => erc.approve(st.router, v)))) return;
+        return act(`注资 ${G.fmt(v, t.info)}`, () => g.fundHouse(t.info.address, v));
+      }
+      case "max":
+        box.querySelector('[data-in="wd"]').value = ethers.formatUnits(t.avail, t.info.decimals).replace(/\.0$/, "");
+        return;
+      case "withdraw": {
+        const v = G.parseAmount(val("wd"), t.info.decimals, "提现金额"), to = val("to").trim();
+        if (v === 0n) return toast("请输入提现金额。", true);
+        if (!ethers.isAddress(to) || to === NATIVE) return toast("收款地址不正确。", true);
+        if (v > t.avail) return toast(`超过可用资金 ${G.fmt(t.avail, t.info)}。`, true);
+        if (!confirm(`从庄家资金提现 ${G.fmt(v, t.info)} 到 ${to}？`)) return;
+        return act(`提现 ${G.fmt(v, t.info)}`, () => g.withdrawHouse(t.info.address, v, to));
+      }
+    }
+  } catch (err) { toast(err.message, true); }
+};
+
+$("tokenAddBtn").onclick = async () => {
+  const a = $("tokenInput").value.trim();
+  if (!ethers.isAddress(a) || a === NATIVE) return toast("请输入 ERC20 合约地址。", true);
+  try { await G.tokenInfo(st.w.provider, st.w.chainId, a); } catch (e) { return toast("读取代币失败：" + G.errMsg(e), true); }
+  const list = G.lsGet(extraTokensKey(), []);
+  if (!list.some((x) => x.toLowerCase() === a.toLowerCase())) list.push(ethers.getAddress(a));
+  G.lsSet(extraTokensKey(), list);
+  $("tokenInput").value = "";
+  await loadTokens(); renderTokens();
+};
+
+// ---------- params ----------
+function renderParams() {
+  const i = st.info;
+  if (st.game.type === "battle") {
+    const L = G.BATTLE_LIMITS;
+    $("params").innerHTML = `
+      <div class="row"><label class="field">开牌期限${G.rangeHtml({ attrs: 'id="pReveal"', min: 1, max: L.maxRevealWindow, value: i.reveal, unit: "秒" })}</label><button class="ghost" id="pRevealBtn">设置</button></div>
+      <p class="hint">玩家开局后要在这段时间内开牌，否则判输。之后开的局生效。</p>
+      <div class="row"><label class="field">每人同时进行局数${G.rangeHtml({ attrs: 'id="pActive"', min: 1, max: L.maxPlayerActiveRounds, value: i.maxActive, unit: "局" })}</label><button class="ghost" id="pActiveBtn">设置</button></div>
+      <div class="row" style="margin-top:8px"><label class="field">createRound 的 deadline 上限（V2 不使用，保留兼容）${G.rangeHtml({ attrs: 'id="pJoin"', min: 1, max: L.maxJoinWindow, value: i.joinWindow, unit: "秒" })}</label><button class="ghost" id="pJoinBtn">设置</button></div>`;
+    const g = () => gameContract(st.w.signer);
+    $("pRevealBtn").onclick = () => setInt("pReveal", 1, L.maxRevealWindow, "开牌期限", (v) => g().setRevealWindow(v));
+    $("pActiveBtn").onclick = () => setInt("pActive", 1, L.maxPlayerActiveRounds, "每人同时进行局数", (v) => g().setMaxPlayerActiveRounds(v));
+    $("pJoinBtn").onclick = () => setInt("pJoin", 1, L.maxJoinWindow, "deadline 上限", (v) => g().setMaxJoinWindow(v));
+    return;
+  }
+  if (st.game.type === "fruit") {
+    $("params").innerHTML = `<p class="hint" style="margin-top:0">水果机没有时间参数：结果由下注交易所在区块的 hash 决定，hash 过期（没有 EIP-2935 的链为 256 个区块）没结算的转盘判输。限额在「代币」分页设置。</p>`;
+    return;
+  }
+  if (st.game.type === "niuniu") {
+    $("params").innerHTML = `<p class="hint" style="margin-top:0">斗牛没有时间参数：牌由开局交易所在区块的 hash 决定，hash 过期没结算的局没收保证金。限额在「代币」分页设置；倍率固定（牛牛 5 倍…其余 1 倍，庄家优势 0）。</p>`;
+    return;
+  }
+  if (st.game.type === "zjh") {
+    $("params").innerHTML = `<p class="hint" style="margin-top:0">炸金花没有时间参数：牌由开局交易所在区块的 hash 决定，hash 过期（没有 EIP-2935 的链为 256 个区块）没结算的局判输。限额在「代币」分页、倍率在「赔率」分页设置。</p>`;
+    return;
+  }
+  if (st.game.type === "blackjack") {
+    const max = G.BLACKJACK_LIMITS.maxActionWindow;
+    $("params").innerHTML = `
+      <div class="row"><label class="field">行动期限${G.rangeHtml({ attrs: 'id="pAction"', min: 1, max, value: i.actionWindow, unit: "秒" })}</label><button class="ghost" id="pActionBtn">设置</button></div>
+      <p class="hint">玩家每次要牌、停牌都要在这段时间内送出，否则该局判输。从每一局的下一个动作起生效。</p>`;
+    $("pActionBtn").onclick = () => setInt("pAction", 1, max, "行动期限", (v) => gameContract(st.w.signer).setActionWindow(v));
+    return;
+  }
+  const L = G.DRAW_LIMITS;
+  $("params").innerHTML = `
+    <div class="row">
+      <label class="field">每局长度${G.rangeHtml({ attrs: 'id="pDur"', min: 1, max: L.maxRoundDuration, value: i.duration, unit: "秒" })}</label>
+      <label class="field">停止下注（每局最后几秒）${G.rangeHtml({ attrs: 'id="pCut"', min: 0, max: L.maxBetCutoff, value: i.cutoff, unit: "秒" })}</label>
+      <button class="ghost" id="pTimeBtn">设置</button>
+    </div>
+    <p class="hint">下一局起生效，进行中的局不变。停止下注秒数必须小于每局长度；两个都改时会自动决定送出顺序。</p>
+    ${st.game.revealWindow === false ? `<p class="hint">开奖期限由区块 hash 可回查的范围决定，没有可调的参数。</p>`
+      : `<div class="row"><label class="field">开奖显示期限${G.rangeHtml({ attrs: 'id="pReveal"', min: 1, max: st.game.maxRevealWindow, value: i.reveal, unit: "秒" })}</label><button class="ghost" id="pRevealBtn">设置</button></div>
+    <p class="hint">只影响页面显示的开奖期限；实际期限由区块 hash 可回查的范围决定。</p>`}`;
+  $("pRevealBtn")?.addEventListener("click", () => setInt("pReveal", 1, st.game.maxRevealWindow, "开奖显示期限", (v) => gameContract(st.w.signer).setRevealWindow(v)));
+  $("pTimeBtn").onclick = setTiming;
+}
+
+function setInt(id, min, max, label, fn) {
+  const v = Number($(id).value);
+  if (!Number.isInteger(v) || v < min || v > max) return toast(`${label}必须是 ${min}～${max} 的整数。`, true);
+  act(`设置${label}`, () => fn(v));
+}
+
+// setBetCutoff needs cutoff < current duration; setRoundDuration needs duration > current
+// cutoff. Shrinking the cutoff first works unless the new cutoff reaches the current
+// duration, in which case the duration has to grow first.
+async function setTiming() {
+  const d = Number($("pDur").value), c = Number($("pCut").value);
+  const curD = Number(st.info.duration), curC = Number(st.info.cutoff);
+  if (!Number.isInteger(d) || !Number.isInteger(c) || d < 1 || c < 0) return toast("请输入整数秒数。", true);
+  if (d > G.DRAW_LIMITS.maxRoundDuration) return toast(`每局长度最多 ${G.DRAW_LIMITS.maxRoundDuration} 秒。`, true);
+  if (c > G.DRAW_LIMITS.maxBetCutoff) return toast(`停止下注最多 ${G.DRAW_LIMITS.maxBetCutoff} 秒。`, true);
+  if (c >= d) return toast("停止下注秒数必须小于每局长度。", true);
+  const g = gameContract(st.w.signer);
+  const dur = d !== curD ? () => act("设置每局长度", () => g.setRoundDuration(d)) : null;
+  const cut = c !== curC ? () => act("设置停止下注秒数", () => g.setBetCutoff(c)) : null;
+  if (!dur && !cut) return toast("没有变更。");
+  const order = cut && c >= curD ? [dur, cut] : [cut, dur];
+  for (const step of order.filter(Boolean)) if (!(await step())) return;
+}
+
+// ---------- odds (draw games) ----------
+const LUCKY_PICKS = ["", "数字 0", "数字 1", "数字 2", "数字 3", "数字 4", "数字 5", "数字 6", "数字 7", "数字 8", "数字 9", "红", "绿", "紫", "大", "小", "单", "双"];
+const DICE_KINDS = ["", "大", "小", "单", "双", "任一对子", "任一豹子", "顺子", "三不同"];
+const SUM_KIND = 9, SUM_OFFSET = 6;
+
+async function renderOdds() {
+  const g = gameContract();
+  const x = (bps) => (Number(bps) / 10000).toString();
+  let rows = []; // { label, cur, max, set(bps) }
+  try {
+    if (st.game.key === "coin") {
+      const cur = await g.multiplierBps();
+      rows = [{ label: "猜中", cur, max: 100000, set: (v) => gameContract(st.w.signer).setMultiplierBps(v) }];
+    } else if (st.game.key === "paigow") {
+      const [cur, fair] = await Promise.all([g.multiplierBps(), g.fairMultiplierBps()]);
+      rows = [{ label: "押闲赢", cur, max: Number(fair), set: (v) => gameContract(st.w.signer).setMultiplierBps(v) }];
+    } else if (st.game.key === "zhajinhua") {
+      const [cur, fair] = await Promise.all([g.multiplierBps(), g.fairMultiplierBps()]);
+      rows = [{ label: "玩家赢", cur, max: Number(fair), set: (v) => gameContract(st.w.signer).setMultiplierBps(v) }];
+    } else if (st.game.key === "lucky") {
+      const all = await g.getMultipliers();
+      rows = LUCKY_PICKS.map((label, i) => i && { label, cur: all[i], max: 100000, set: (v) => gameContract(st.w.signer).setMultiplierBps(i, v) }).filter(Boolean);
+    } else if (st.game.key === "dice") {
+      const all = await g.getMultipliers();
+      const defs = [...DICE_KINDS.map((label, k) => k && { label, kind: k, number: 0, code: k }).filter(Boolean),
+        ...Array.from({ length: 16 }, (_, j) => ({ label: `总和 ${j + 3}`, kind: SUM_KIND, number: j + 3, code: j + 3 + SUM_OFFSET }))];
+      const fair = await Promise.all(defs.map((d) => g.fairMultiplierBps(d.kind, d.number)));
+      rows = defs.map((d, i) => ({ label: d.label, cur: all[d.code], max: Number(fair[i]), set: (v) => gameContract(st.w.signer).setMultiplierBps(d.kind, d.number, v) }));
+    }
+  } catch (e) { $("odds").innerHTML = `<div class="banner err">读取赔率失败：${esc(G.errMsg(e))}</div>`; return; }
+  st.oddsRows = rows;
+  $("odds").innerHTML = `<p class="hint" style="margin-top:0">赔率是「赢的时候拿回押注的几倍」（含本金）。新赔率只影响之后的下注。${st.game.key === "dice" ? "骰宝每项的上限是公平赔率（庄家优势 0）。"
+      : st.game.key === "paigow" ? "上限是公平赔率（庄家优势 0）。2 倍时庄家优势约 1.06%（平手与 0 点归庄）；1.965 倍约 2.79%、1.94 倍约 4.03%。"
+      : st.game.key === "zhajinhua" ? "上限是公平赔率（庄家优势 0）。默认 1.9466 倍，庄家优势约 2.78%；2 倍约 0.11%（全部来自平手归电脑）、1.9222 倍约 4%。新倍率只影响之后开的局。" : "上限 10 倍。"}</p>
+    <div class="oddsgrid">${rows.map((r, i) => `<label class="field">${esc(r.label)}（目前 ${x(r.cur)} 倍，上限 ${x(r.max)}）
+      <span class="row" style="gap:6px;flex-wrap:nowrap"><input type="text" inputmode="decimal" data-odd="${i}" value="${x(r.cur)}"><button class="ghost" data-oddset="${i}">设置</button></span></label>`).join("")}</div>`;
+}
+$("odds").onclick = (e) => {
+  const b = e.target.closest("[data-oddset]"); if (!b) return;
+  const r = st.oddsRows[Number(b.dataset.oddset)];
+  const s = document.querySelector(`[data-odd="${b.dataset.oddset}"]`).value.trim();
+  if (!/^\d+(\.\d{1,4})?$/.test(s)) return toast("赔率格式错误（最多 4 位小数）。", true);
+  const bps = Math.round(Number(s) * 10000);
+  if (bps <= 10000 || bps > r.max) return toast(`赔率必须大于 1 倍、不超过 ${r.max / 10000} 倍。`, true);
+  act(`设置「${r.label}」赔率 ${s} 倍`, () => r.set(bps));
+};
+
+// ---------- fruit machine odds (v1.2.0) ----------
+const FRUIT_SYMBOLS = ["苹果", "橙子", "芒果", "铃铛", "西瓜", "双星", "双 7", "BAR", "LUCK"];
+const FRUIT_MODES = ["开火车", "幸运送灯", "小四喜", "大四喜", "大三元", "小三元", "天女散花", "六六大顺", "纵横四海", "天龙八部", "九莲宝灯", "小满贯", "财神赐福", "霹雳闪电", "大满贯"];
+const pct = (x, d = 3) => (x * 100).toFixed(d).replace(/\.?0+$/, "") + "%";
+
+async function renderFruitOdds() {
+  const g = gameContract();
+  try {
+    const [cur, board] = await Promise.all([g.currentOddsId(), g.board()]);
+    const o = await g.odds(cur);
+    st.fo = { cur: Number(cur), syms: [...board[0]].map(Number), mults: [...board[1]].map(Number),
+      luck: Number(o.luckBps), normal: [...o.normal].map(Number), modes: [...o.modes].map(Number), rtp: [...o.rtpPpm] };
+  } catch (e) {
+    $("odds").innerHTML = `<div class="banner err">读取概率表失败：${esc(G.errMsg(e))}${/currentOddsId|odds/.test(String(e?.message)) ? "（合约版本早于 v1.2.0，请先到「版本」分页升级）" : ""}</div>`;
+    return;
+  }
+  const f = st.fo;
+  const cell = (i) => `#${i} ${FRUIT_SYMBOLS[f.syms[i]]}${f.syms[i] === 8 ? "" : " ×" + f.mults[i]}`;
+  $("odds").innerHTML = `<p class="hint" style="margin-top:0">每次转盘先决定是否进 LUCK；没进就依「普通停格权重」停在一格，进了就依「节目权重」开一个节目。
+      权重只看比例（例如全部乘 10 结果一样）。套用后产生新的一版，<b>只影响之后的转盘</b>，已下注还没结算的照它下注时的那一版开奖。
+      任何一种图案的长期返还率超过 100% 时合约会拒绝。庄家每转要锁的钱不受概率表影响。</p>
+    <p>目前生效：<b>第 ${f.cur} 版</b>${f.cur === 0 ? "（内置表，与 原型试玩页相同，每种图案 96%）" : ""}</p>
+    <div class="row"><label class="field" style="flex:0 1 200px">进 LUCK 概率（%，0～100）<input type="text" inputmode="decimal" id="foLuck" value="${f.luck / 100}"></label></div>
+    <h3 class="sub" style="margin:14px 0 6px">普通停格权重（24 格，LUCK 格固定 0）</h3>
+    <div class="oddsgrid">${f.normal.map((w, i) => `<label class="field">${esc(cell(i))}<span class="hint" data-fs="n${i}"></span>
+      <input type="text" inputmode="numeric" data-fn="${i}" value="${w}" ${f.syms[i] === 8 ? "disabled" : ""}></label>`).join("")}</div>
+    <h3 class="sub" style="margin:14px 0 6px">LUCK 节目权重</h3>
+    <div class="oddsgrid">${f.modes.map((w, i) => `<label class="field">${esc(FRUIT_MODES[i])}<span class="hint" data-fs="m${i}"></span>
+      <input type="text" inputmode="numeric" data-fm="${i}" value="${w}"></label>`).join("")}</div>
+    <h3 class="sub" style="margin:14px 0 6px">各图案长期返还率（押 1 拿回的期望值）</h3>
+    <div id="foRtp" class="oddsgrid"></div>
+    <div id="foErr" class="banner err hidden"></div>
+    <div class="row" style="margin-top:10px">
+      <button id="foApply">套用（之后的转盘生效）</button>
+      <button class="ghost" id="foDefault">填入内置表</button>
+      <button class="ghost" id="foReset">还原成目前生效的值</button>
+    </div>`;
+  foUpdate();
+}
+
+// Reads the form; throws with a message when a field is malformed.
+function foRead() {
+  const s = $("foLuck").value.trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(s) || Number(s) > 100) throw new Error("进 LUCK 概率要是 0～100，最多 2 位小数。");
+  const luck = Math.round(Number(s) * 100);
+  const int = (el, max, what) => {
+    const v = el.value.trim();
+    if (!/^\d+$/.test(v) || Number(v) > max) throw new Error(`${what}要是 0～${max} 的整数。`);
+    return Number(v);
+  };
+  const normal = [...document.querySelectorAll("[data-fn]")].map((el) => el.disabled ? 0 : int(el, 4294967295, "普通停格权重"));
+  const modes = [...document.querySelectorAll("[data-fm]")].map((el) => int(el, 65535, "节目权重"));
+  return { luck, normal, modes };
+}
+
+let foTimer = 0, foSeq = 0;
+function foUpdate() {
+  let t;
+  try { t = foRead(); } catch (e) { $("foErr").textContent = e.message; $("foErr").classList.remove("hidden"); $("foApply").disabled = true; return; }
+  const sn = t.normal.reduce((a, b) => a + b, 0), sm = t.modes.reduce((a, b) => a + b, 0);
+  const L = t.luck / 10000;
+  t.normal.forEach((w, i) => { const el = document.querySelector(`[data-fs="n${i}"]`); if (el) el.textContent = st.fo.syms[i] === 8 ? "" : `每转 ${pct(sn ? (1 - L) * w / sn : 0)}`; });
+  t.modes.forEach((w, i) => { document.querySelector(`[data-fs="m${i}"]`).textContent = `每转 ${pct(sm ? L * w / sm : 0, 4)}`; });
+  clearTimeout(foTimer);
+  const seq = ++foSeq;
+  foTimer = setTimeout(async () => {
+    try {
+      const rtp = await gameContract().rtpOf(t.luck, t.normal, t.modes);
+      if (seq !== foSeq) return;
+      const over = [...rtp].some((r) => r > 1000000n);
+      $("foRtp").innerHTML = [...rtp].map((r, i) => `<div class="field"><b>${FRUIT_SYMBOLS[i]}</b><span class="${r > 1000000n ? "warn" : ""}">${(Number(r) / 10000).toFixed(2)}%</span></div>`).join("");
+      $("foErr").classList.toggle("hidden", !over);
+      $("foErr").textContent = over ? "有图案的长期返还率超过 100%，合约会拒绝。" : "";
+      $("foApply").disabled = over;
+    } catch (e) {
+      if (seq !== foSeq) return;
+      $("foRtp").innerHTML = "";
+      $("foErr").textContent = G.errMsg(e); $("foErr").classList.remove("hidden"); $("foApply").disabled = true;
+    }
+  }, 250);
+}
+$("odds").addEventListener("input", (e) => { if (st.game?.type === "fruit" && e.target.closest("[data-fn],[data-fm],#foLuck")) foUpdate(); });
+$("odds").addEventListener("click", async (e) => {
+  if (st.game?.type !== "fruit") return;
+  const id = e.target.id;
+  if (id === "foDefault" || id === "foReset") {
+    try {
+      const o = id === "foDefault" ? await gameContract().odds(0) : await gameContract().odds(st.fo.cur);
+      $("foLuck").value = Number(o.luckBps) / 100;
+      document.querySelectorAll("[data-fn]").forEach((el, i) => { el.value = Number(o.normal[i]); });
+      document.querySelectorAll("[data-fm]").forEach((el, i) => { el.value = Number(o.modes[i]); });
+      foUpdate();
+    } catch (err) { toast(G.errMsg(err), true); }
+  } else if (id === "foApply") {
+    let t;
+    try { t = foRead(); } catch (err) { return toast(err.message, true); }
+    if (!confirm(`套用新的概率表？之后的转盘照新表开奖（进 LUCK ${t.luck / 100}%）。已下注的转盘不受影响。`)) return;
+    act("设置概率表", () => gameContract(st.w.signer).setOdds(t.luck, t.normal, t.modes));
+  }
+});
+
+// ---------- owner ----------
+function renderOwner() {
+  $("ownerPane").innerHTML = `
+    <h3 class="sub" style="margin:0 0 6px">转移 owner</h3>
+    <p class="hint" style="margin-top:0">新 owner 取得全部管理权（含提现全部庄家资金、升级合约），转移后这个钱包就不能再管理。无法撤回。</p>
+    <label class="field">新 owner 地址<input type="text" class="mono" id="newOwner"></label>
+    <label class="field" style="margin-top:6px">再输入一次确认<input type="text" class="mono" id="newOwner2"></label>
+    <button class="danger" id="transferBtn" style="margin-top:8px">转移 owner</button>
+`;
+  $("transferBtn").onclick = async () => {
+    const a = $("newOwner").value.trim(), b = $("newOwner2").value.trim();
+    if (!ethers.isAddress(a) || a === NATIVE) return toast("新 owner 地址不正确。", true);
+    if (a.toLowerCase() !== b.toLowerCase()) return toast("两次输入的地址不同。", true);
+    if (a.toLowerCase() === st.w.account.toLowerCase()) return toast("新 owner 就是目前的 owner。", true);
+    if (!confirm(`把 ${st.game.name} 的 owner 转给 ${a}？\n转移后这个钱包不能再管理此游戏，且无法撤回。`)) return;
+    if (await act("转移 owner", () => routerContract(st.w.signer).transferOwnership(ethers.getAddress(a)))) openRouter(st.router);
+  };
+}
+
+// ---------- access lists (SPEC D17) ----------
+// The contract keeps the lists in mappings it cannot enumerate: both lists are rebuilt from
+// AccessListUpdated (the last event per address wins), then each address is re-read with
+// accessListed so the page shows the chain's current state, not the log's.
+const ACCESS_BATCH = 200; // addresses per setAccessList transaction
+const LIST_NAME = { 1: "黑名单", 2: "白名单" };
+
+async function loadAccessLists() {
+  const g = gameContract();
+  const reg = G.lsGet(`gameops_routers:${st.w.chainId}`, []).find((r) => r.router.toLowerCase() === st.router.toLowerCase());
+  const seen = new Set();
+  const logs = await g.queryFilter(g.filters.AccessListUpdated(), reg?.block ?? 0);
+  for (const l of logs) seen.add(ethers.getAddress(l.args.player));
+  const rows = await Promise.all([...seen].map(async (a) => {
+    const [deny, allow] = await g.accessListed(a);
+    return { a, deny, allow };
+  }));
+  return { deny: rows.filter((r) => r.deny).map((r) => r.a), allow: rows.filter((r) => r.allow).map((r) => r.a) };
+}
+
+function parseAddresses(text) {
+  const parts = text.split(/[\s,;]+/).filter(Boolean);
+  const bad = parts.filter((p) => !ethers.isAddress(p));
+  return { bad, list: [...new Set(parts.filter((p) => ethers.isAddress(p)).map((p) => ethers.getAddress(p)))] };
+}
+
+async function renderAccess() {
+  const i = st.info, pane = $("accessPane");
+  if (!i.access) {
+    pane.innerHTML = `<div class="banner warn">已安装的版本还没有黑白名单功能，请先到「版本」分页升级。</div>`;
+    return;
+  }
+  // Cached per router: re-read only after this page changed a list (submit clears it).
+  if (st.accessLists?.router !== st.router) {
+    try { st.accessLists = { router: st.router, ...(await loadAccessLists()) }; }
+    catch (e) { st.accessLists = null; toast("读取名单事件失败：" + G.errMsg(e), true); }
+  }
+  const lists = st.accessLists;
+  const { deny, allow } = i.access;
+  const sw = (on, id) => `${on ? `<span class="ok">打开</span>` : `<span class="hint">关闭</span>`}
+    <button class="${on ? "ghost" : ""}" id="${id}" style="margin-left:8px">${on ? "关闭" : "打开"}</button>`;
+  const listHtml = (key, addrs) => !lists ? `<p class="hint">（读不到事件，无法列出）</p>`
+    : !addrs.length ? `<p class="hint">（空）</p>`
+    : `<table class="kv">${addrs.map((a) => `<tr><td class="mono">${esc(a)}</td><td><button class="ghost" data-rm="${key}" data-a="${esc(a)}">移除</button></td></tr>`).join("")}</table>`;
+  pane.innerHTML = `
+    <table class="kv">
+      <tr><td>黑名单</td><td>${sw(deny, "denySwBtn")}</td></tr>
+      <tr><td>白名单</td><td>${sw(allow, "allowSwBtn")}</td></tr>
+      <tr><td>目前规则</td><td>${!deny && !allow ? "所有人都能玩"
+        : deny && allow ? "只有白名单上、且不在黑名单上的人能玩"
+        : deny ? "除了黑名单上的人，所有人都能玩" : "只有白名单上的人能玩"}</td></tr>
+    </table>
+    <p class="hint">黑名单优先：同时在两份名单上的人不能玩。名单只挡下注与开局（水果机是存入与转盘）；已押的局照常开奖、结算、领奖，游戏余额照常提现。
+      关闭的名单不生效，但内容会保留。名单存在链上，任何人都查得到。</p>
+
+    <h3 class="sub" style="margin:16px 0 6px">批量加入／移除</h3>
+    <textarea id="accessInput" placeholder="粘贴地址，一行一个（也可用逗号或空白分隔）"></textarea>
+    <div class="row" style="margin-top:8px">
+      <select id="accessList"><option value="${G.ACCESS_ALLOWLIST}">白名单</option><option value="${G.ACCESS_DENYLIST}">黑名单</option></select>
+      <button id="accessAddBtn">加入</button>
+      <button class="ghost" id="accessRmBtn">移除</button>
+      <span class="hint">每笔交易最多 ${ACCESS_BATCH} 个地址，超过会分成多笔。</span>
+    </div>
+
+    <h3 class="sub" style="margin:16px 0 6px">白名单（${lists ? lists.allow.length : "?"}）</h3>
+    ${listHtml(G.ACCESS_ALLOWLIST, lists?.allow || [])}
+    <h3 class="sub" style="margin:16px 0 6px">黑名单（${lists ? lists.deny.length : "?"}）</h3>
+    ${listHtml(G.ACCESS_DENYLIST, lists?.deny || [])}
+
+    <h3 class="sub" style="margin:16px 0 6px">查询地址</h3>
+    <div class="row"><input type="text" class="mono grow" id="accessQuery" placeholder="0x…"><button class="ghost" id="accessQueryBtn">查询</button></div>
+    <div id="accessQueryOut" class="hint" style="margin-top:6px"></div>`;
+
+  const setMode = (d, a, label) => act(label, () => gameContract(st.w.signer).setAccessMode(d, a));
+  $("denySwBtn").onclick = () => {
+    if (!deny && !confirm(`打开黑名单？黑名单上的 ${lists ? lists.deny.length : "?"} 个地址将不能下注或开局。`)) return;
+    setMode(!deny, allow, deny ? "关闭黑名单" : "打开黑名单");
+  };
+  $("allowSwBtn").onclick = () => {
+    if (!allow && !confirm(`打开白名单？之后只有白名单上的 ${lists ? lists.allow.length : "?"} 个地址能下注或开局，其他人都会被挡。`)) return;
+    setMode(deny, !allow, allow ? "关闭白名单" : "打开白名单");
+  };
+  const submit = async (list, addrs, listed) => {
+    for (let k = 0; k < addrs.length; k += ACCESS_BATCH) {
+      const chunk = addrs.slice(k, k + ACCESS_BATCH);
+      const part = addrs.length > ACCESS_BATCH ? `（第 ${k / ACCESS_BATCH + 1} 笔）` : "";
+      const ok = await act(`${listed ? "加入" : "移除"}${LIST_NAME[list]} ${chunk.length} 个地址${part}`,
+        () => { st.accessLists = null; return gameContract(st.w.signer).setAccessList(list, chunk, listed); });
+      if (!ok) return;
+    }
+  };
+  const batch = async (listed) => {
+    const { bad, list } = parseAddresses($("accessInput").value);
+    if (bad.length) return toast(`这些不是有效的地址：${bad.slice(0, 3).join("、")}${bad.length > 3 ? "…" : ""}`, true);
+    if (!list.length) return toast("请先粘贴地址。", true);
+    const which = Number($("accessList").value);
+    if (!confirm(`${listed ? "加入" : "移除"}${LIST_NAME[which]}：${list.length} 个地址？`)) return;
+    await submit(which, list, listed);
+  };
+  $("accessAddBtn").onclick = () => batch(true);
+  $("accessRmBtn").onclick = () => batch(false);
+  pane.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => {
+    const list = Number(b.dataset.rm), a = b.dataset.a;
+    if (confirm(`把 ${a} 从${LIST_NAME[list]}移除？`)) submit(list, [a], false);
+  });
+  $("accessQueryBtn").onclick = async () => {
+    const a = $("accessQuery").value.trim();
+    if (!ethers.isAddress(a)) return toast("地址格式不正确。", true);
+    try {
+      const g = gameContract();
+      const [[d, al], can] = await Promise.all([g.accessListed(a), g.canPlay(a)]);
+      $("accessQueryOut").innerHTML = `黑名单：${d ? "是" : "否"}　白名单：${al ? "是" : "否"}　→ ${can ? `<span class="ok">可以玩</span>` : `<span class="warn">不能玩</span>`}`;
+    } catch (e) { toast("查询失败：" + G.errMsg(e), true); }
+  };
+}
+
+// ---------- version / upgrade (SPEC §5.3) ----------
+function changelogHtml(list, installed) {
+  if (!list.length) return `<p class="hint">（没有纪录）</p>`;
+  return list.map((r) => `<div style="margin:8px 0"><b>v${esc(r.version)}</b> <span class="hint">${esc(r.date || "")}${installed && r.version === installed ? "　已安装" : ""}</span>
+    <ul style="margin:4px 0 0;padding-left:20px">${r.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>`).join("");
+}
+
+async function renderVersion() {
+  const i = st.info, g = st.game, cur = i.installed, latest = i.latest;
+  const all = await G.releasesOf(g);
+  let status = "";
+  if (latest && (cur.version == null || G.cmpSemver(cur.version, latest.version) < 0)) {
+    const between = await G.releasesBetween(g, cur.version, latest.version);
+    status = `<div class="banner info">可以从 <b>${esc(cur.label)}</b> 升级到 <b>v${esc(latest.version)}</b>。这次升级包含：</div>
+      ${changelogHtml(between)}
+      <button id="upgradeLatestBtn">升级到 v${esc(latest.version)}</button>`;
+  } else if (latest && G.cmpSemver(cur.version, latest.version) === 0) {
+    status = `<div class="banner ok">已是最新版 v${esc(latest.version)}。</div>`;
+  } else if (latest) {
+    status = `<div class="banner info">已安装的 v${esc(cur.version)} 比本页内附的 v${esc(latest.version)} 新，请改用较新的管理页。</div>`;
+  }
+  $("versionPane").innerHTML = `<table class="kv">
+      <tr><td>已安装版本</td><td><b>${esc(cur.label || "未知")}</b>${cur.legacy ? ` <span class="hint">（旧版，没有 version()）</span>` : ""}<div class="mono hint">${esc(i.impl)}</div></td></tr>
+      <tr><td>最新版本</td><td>${latest ? `v${esc(latest.version)}（${esc(latest.date)}）` : "—"}</td></tr>
+      <tr><td>升级保护</td><td>${i.routerChecks ? `<span class="ok">✓ 这个 router 会在链上拒绝别款游戏的合约</span>`
+        : `<span class="warn">旧版 router：链上不检查游戏种类，升级前务必确认合约正确</span>`}</td></tr>
+    </table>
+    ${status}
+    <h3 class="sub" style="margin:20px 0 6px">版本纪录</h3>
+    ${changelogHtml(all, cur.version)}
+    <h3 class="sub" style="margin:20px 0 6px">升级到指定合约</h3>
+    <p class="hint" style="margin-top:0">输入 impl 地址，先检查它是哪款游戏、哪个版本，再决定是否升级。版本可以往回降（回滚）。</p>
+    <div class="row"><input type="text" class="mono grow" id="newImpl" placeholder="impl 地址 0x…"><button class="ghost" id="implCheckBtn">检查</button></div>
+    <div id="implCheck"></div>`;
+  $("upgradeLatestBtn")?.addEventListener("click", upgradeToLatest);
+  $("implCheckBtn").onclick = checkImpl;
+}
+
+// The newest bundled impl on this chain: the verified factory's, or one this browser
+// deployed before (still the same bytes), or deploy it now from game-v2-bytecode.js.
+// The bundled newest impl on this chain (this browser's record, or found through any known
+// factory's GameDeployed events), deploying it when asked and missing.
+async function latestImplAddress(deployIfMissing) {
+  const bc = await G.loadBytecode(), p = st.w.provider, want = bc.contracts[st.game.impl];
+  const found = await G.findImpl(p, st.w.chainId, st.game, scanFactories()).catch(() => null);
+  if (found) return found;
+  const k = G.implKey(st.w.chainId, want.runtimeHash);
+  if (!deployIfMissing) return null;
+  toast(`部署 v${want.version} 合约：请在钱包确认…`);
+  const rc = await G.sendAndWait(p, () => st.w.signer.sendTransaction({ data: want.bytecode }), () => toast("已送出，等待确认…"));
+  if ((await G.implNameOf(p, rc.contractAddress)).name !== st.game.impl) throw new Error("部署出来的合约 code 不符");
+  G.lsSet(k, rc.contractAddress);
+  return rc.contractAddress;
+}
+
+async function upgradeToLatest() {
+  const i = st.info, latest = i.latest;
+  const between = await G.releasesBetween(st.game, i.installed.version, latest.version);
+  const notes = between.map((r) => `v${r.version}：\n- ` + r.changes.join("\n- ")).join("\n\n");
+  let target = await latestImplAddress(false).catch(() => null);
+  if (!confirm(`把 ${st.game.name} 从 ${i.installed.label} 升级到 v${latest.version}？\n\n${notes}\n\n` +
+    (target ? "会送出 1 笔交易（upgradeTo）。" : "这条链上还没有这一版的合约：会先部署它，再升级（2 笔交易）。"))) return;
+  if (st.busy) return toast("上一个操作还在处理中，请稍候。", true);
+  try {
+    if (!target) { st.busy = true; try { target = await latestImplAddress(true); } finally { st.busy = false; } }
+  } catch (e) { return toast("部署新版合约失败：" + G.errMsg(e), true); }
+  if (await act(`升级到 v${latest.version}`, () => routerContract(st.w.signer).upgradeTo(target))) st.logTokens = null;
+}
+
+async function checkImpl() {
+  const a = $("newImpl").value.trim();
+  if (!ethers.isAddress(a)) return toast("地址格式不正确。", true);
+  const i = st.info, g = st.game, cur = i.installed;
+  const d = await G.describeImpl(st.w.provider, a).catch(() => ({ empty: true }));
+  let level, html, changes = "", blocked = false;
+  if (d.empty) { level = "err"; html = "这个地址没有合约 code。"; blocked = true; }
+  else if (!d.game || d.game.key !== g.key) {
+    level = "err";
+    html = d.game ? `这是<b>${esc(d.game.name)}</b>的合约，不是${esc(g.name)}：storage 不兼容。` : `无法辨识的合约（${esc(d.label)}）。`;
+    if (i.routerChecks) { html += "这个 router 会拒绝这次升级。"; blocked = true; }
+    else html += "旧版 router 不会挡，升级会让游戏坏掉。";
+  } else if (d.legacy && i.routerChecks) {
+    level = "err";
+    html = `${esc(g.name)} ${esc(d.label)} 没有 version()，这个 router 会拒绝这次升级。`;
+    blocked = true;
+  } else {
+    const dir = cur.version == null ? 1 : G.cmpSemver(d.version, cur.version);
+    const head = `${esc(g.name)}：<b>${esc(cur.label)}</b> → <b>v${esc(d.version)}</b>`;
+    if (dir > 0) {
+      level = d.bundled ? "ok" : "warn";
+      html = `${head}（升级）${d.bundled ? "，与本页内附版本相同。" : "。合约 code 不是本页内附的版本，请确认来源。"}`;
+      changes = changelogHtml(await G.releasesBetween(g, cur.version, d.version));
+    } else if (dir < 0) {
+      level = "warn";
+      html = `${head}（降版／回滚）${d.legacy ? "，这一版没有 version()" : ""}：下面这些版本的变更会被撤回。`;
+      changes = changelogHtml(await G.releasesBetween(g, d.version, cur.version));
+    } else {
+      level = d.bundled || i.implName ? "info" : "warn";
+      html = `${head}：版本号相同${a.toLowerCase() === i.impl.toLowerCase() ? "，而且就是目前的合约" : "，但是另一份合约"}。`;
+    }
+  }
+  st.pendingImpl = { address: a, level, label: d.version ? `v${d.version}` : d.label || "未知合约" };
+  $("implCheck").innerHTML = `<div class="banner ${level}">${html}</div>${changes}${blocked ? "" : `<button class="danger" id="upgradeBtn">升级到这个合约</button>`}`;
+  $("upgradeBtn")?.addEventListener("click", upgradeToPending);
+}
+
+async function upgradeToPending() {
+  const t = st.pendingImpl;
+  const warn = $("implCheck").querySelector(".banner").innerText;
+  if (!confirm(`把 ${st.game.name} 从 ${st.info.installed.label} 升级到 ${t.label}？\n\n${warn}`)) return;
+  if (t.level === "err" && prompt("这次升级很可能让游戏坏掉。确定要继续请输入 UPGRADE") !== "UPGRADE") return;
+  if (await act(`升级到 ${t.label}`, () => routerContract(st.w.signer).upgradeTo(ethers.getAddress(t.address)))) st.logTokens = null;
+}
+
+$("connectBtn").onclick = connect;
+(async () => {
+  const eth = window.ethereum;
+  try { if (eth && (await eth.request({ method: "eth_accounts" })).length) connect(); } catch {}
+})();
+</script>
+</body>
+</html>

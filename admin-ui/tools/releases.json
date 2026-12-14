@@ -1,0 +1,335 @@
+{
+  "_comment": "V2 impl changelog (SPEC §5.3). Keyed by the version() game id without the 'game.' prefix. releases: newest first; the first entry must equal the impl's VERSION_* constants (tools/build-bytecode.sh checks). unversioned: impls deployed before version() existed, recognised by runtime code hash, with the release they are. Bundled into game-v2-bytecode.js for admin.html.",
+  "scissor-stone-paper": {
+    "releases": [
+      {
+        "version": "1.1.0",
+        "date": "2026-12-05",
+        "changes": [
+          "添加黑白名单（SPEC D17）：setAccessMode(denylistOn, allowlistOn) 各自开关黑名单与白名单，setAccessList(list, players, listed) 批量加入或移除（list 1 = 黑名单、2 = 白名单）；查询 accessMode()、accessListed(player)、canPlay(player)。黑名单优先：在黑名单上一律拒绝，即使也在白名单上；白名单打开时只有名单上的人能玩。",
+          "只挡开局（createRound），被挡时 revert PlayerNotAllowed(player)；reveal、settle、withdraw 不受名单影响，移出名单不会卡住已押的钱。",
+          "名单存在链上、公开可查；合约不能枚举名单，管理页由 AccessListUpdated 事件重建。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级；升级后两个开关默认关闭，行为不变。"
+        ]
+      },
+      {
+        "version": "1.0.2",
+        "date": "2026-11-24",
+        "changes": [
+          "添加 setMaxStake(token, amount)／maxStakeCap(token)：营运方可限制单局押注上限（0 = 不限，与 v1.0.1 相同）；超过上限开局会 revert StakeAboveMaximum。maxStake(token) 取庄家资金与上限的较小值。上限不得低于 minStake；设了上限后 setMinStake 也不得高于它。",
+          "用途：结果只由区块 hash 决定，出块者若自己开局可以挑结果（SPEC §2.3）；上限让每局损失有界。",
+          "storage 只添加一个 mapping（占用 __gap），可以从 v1.0.0／v1.0.1 直接升级；升级后未设置上限时行为不变。"
+        ]
+      },
+      {
+        "version": "1.0.1",
+        "date": "2026-11-24",
+        "changes": [
+          "添加 version()：回报游戏识别码与版本号；新版 GameRouterV2 只允许升级到同款游戏的 impl。",
+          "游戏规则、storage 与其他函数和 v1.0.0 相同，可以直接升级。"
+        ]
+      },
+      {
+        "version": "1.0.0",
+        "date": "2026-11-23",
+        "changes": [
+          "初版（无 daemon）：结果只由区块 hash 决定，玩家或游戏钱包自行开奖、开牌、领奖；庄家资金不足时无法开局。",
+          "这一版没有 version()，管理页以合约 code hash 辨识。"
+        ]
+      }
+    ],
+    "unversioned": [
+      {
+        "version": "1.0.0",
+        "runtimeHash": "0x59011f6522ddd7c3cde9075640386aabe2e9b33a2f8fe5649c0051f9f414442b"
+      }
+    ]
+  },
+  "nine-and-half": {
+    "releases": [
+      {
+        "version": "1.1.0",
+        "date": "2026-12-05",
+        "changes": [
+          "添加黑白名单（SPEC D17）：setAccessMode(denylistOn, allowlistOn) 各自开关黑名单与白名单，setAccessList(list, players, listed) 批量加入或移除（list 1 = 黑名单、2 = 白名单）；查询 accessMode()、accessListed(player)、canPlay(player)。黑名单优先：在黑名单上一律拒绝，即使也在白名单上；白名单打开时只有名单上的人能玩。",
+          "只挡开局（createRound），被挡时 revert PlayerNotAllowed(player)；reveal、settle、withdraw 不受名单影响，移出名单不会卡住已押的钱。",
+          "名单存在链上、公开可查；合约不能枚举名单，管理页由 AccessListUpdated 事件重建。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级；升级后两个开关默认关闭，行为不变。"
+        ]
+      },
+      {
+        "version": "1.0.2",
+        "date": "2026-11-24",
+        "changes": [
+          "添加 setMaxStake(token, amount)／maxStakeCap(token)：营运方可限制单局押注上限（0 = 不限，与 v1.0.1 相同）；超过上限开局会 revert StakeAboveMaximum。maxStake(token) 取庄家资金与上限的较小值。上限不得低于 minStake；设了上限后 setMinStake 也不得高于它。",
+          "用途：结果只由区块 hash 决定，出块者若自己开局可以挑结果（SPEC §2.3）；上限让每局损失有界。",
+          "storage 只添加一个 mapping（占用 __gap），可以从 v1.0.0／v1.0.1 直接升级；升级后未设置上限时行为不变。"
+        ]
+      },
+      {
+        "version": "1.0.1",
+        "date": "2026-11-24",
+        "changes": [
+          "添加 version()：回报游戏识别码与版本号；新版 GameRouterV2 只允许升级到同款游戏的 impl。",
+          "游戏规则、storage 与其他函数和 v1.0.0 相同，可以直接升级。"
+        ]
+      },
+      {
+        "version": "1.0.0",
+        "date": "2026-11-23",
+        "changes": [
+          "初版（无 daemon）：结果只由区块 hash 决定，玩家或游戏钱包自行开奖、开牌、领奖；庄家资金不足时无法开局。",
+          "这一版没有 version()，管理页以合约 code hash 辨识。"
+        ]
+      }
+    ],
+    "unversioned": [
+      {
+        "version": "1.0.0",
+        "runtimeHash": "0xd2d51833f2553448d74b5586c37b06e49eb5c15a130c8d9579db7c6d18299c34"
+      }
+    ]
+  },
+  "guess-coin": {
+    "releases": [
+      {
+        "version": "1.1.0",
+        "date": "2026-12-05",
+        "changes": [
+          "添加黑白名单（SPEC D17）：setAccessMode(denylistOn, allowlistOn) 各自开关黑名单与白名单，setAccessList(list, players, listed) 批量加入或移除（list 1 = 黑名单、2 = 白名单）；查询 accessMode()、accessListed(player)、canPlay(player)。黑名单优先：在黑名单上一律拒绝，即使也在白名单上；白名单打开时只有名单上的人能玩。",
+          "只挡下注（placeBet／placeBets），被挡时 revert PlayerNotAllowed(player)；lock、reveal、claim、withdraw 不受名单影响，移出名单不会卡住已押的钱。",
+          "名单存在链上、公开可查；合约不能枚举名单，管理页由 AccessListUpdated 事件重建。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级；升级后两个开关默认关闭，行为不变。"
+        ]
+      },
+      {
+        "version": "1.0.1",
+        "date": "2026-11-24",
+        "changes": [
+          "添加 version()：回报游戏识别码与版本号；新版 GameRouterV2 只允许升级到同款游戏的 impl。",
+          "游戏规则、storage 与其他函数和 v1.0.0 相同，可以直接升级。"
+        ]
+      },
+      {
+        "version": "1.0.0",
+        "date": "2026-11-23",
+        "changes": [
+          "初版（无 daemon）：结果只由区块 hash 决定，玩家或游戏钱包自行开奖、开牌、领奖；庄家资金不足时无法开局。",
+          "这一版没有 version()，管理页以合约 code hash 辨识。"
+        ]
+      }
+    ],
+    "unversioned": [
+      {
+        "version": "1.0.0",
+        "runtimeHash": "0xd2fa97ca5998367ddd4a11e0d0f37b71a8fe8f1f1efe542f0f631164d0df51bd"
+      }
+    ]
+  },
+  "lucky-number": {
+    "releases": [
+      {
+        "version": "1.1.0",
+        "date": "2026-12-05",
+        "changes": [
+          "添加黑白名单（SPEC D17）：setAccessMode(denylistOn, allowlistOn) 各自开关黑名单与白名单，setAccessList(list, players, listed) 批量加入或移除（list 1 = 黑名单、2 = 白名单）；查询 accessMode()、accessListed(player)、canPlay(player)。黑名单优先：在黑名单上一律拒绝，即使也在白名单上；白名单打开时只有名单上的人能玩。",
+          "只挡下注（placeBet／placeBets），被挡时 revert PlayerNotAllowed(player)；lock、reveal、claim、withdraw 不受名单影响，移出名单不会卡住已押的钱。",
+          "名单存在链上、公开可查；合约不能枚举名单，管理页由 AccessListUpdated 事件重建。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级；升级后两个开关默认关闭，行为不变。"
+        ]
+      },
+      {
+        "version": "1.0.1",
+        "date": "2026-11-24",
+        "changes": [
+          "添加 version()：回报游戏识别码与版本号；新版 GameRouterV2 只允许升级到同款游戏的 impl。",
+          "游戏规则、storage 与其他函数和 v1.0.0 相同，可以直接升级。"
+        ]
+      },
+      {
+        "version": "1.0.0",
+        "date": "2026-11-23",
+        "changes": [
+          "初版（无 daemon）：结果只由区块 hash 决定，玩家或游戏钱包自行开奖、开牌、领奖；庄家资金不足时无法开局。",
+          "这一版没有 version()，管理页以合约 code hash 辨识。"
+        ]
+      }
+    ],
+    "unversioned": [
+      {
+        "version": "1.0.0",
+        "runtimeHash": "0xa173907b456ed29a503d5786911711de8d2bef34d4d2d0c88834029a4438d069"
+      }
+    ]
+  },
+  "sic-bo": {
+    "releases": [
+      {
+        "version": "1.1.0",
+        "date": "2026-12-05",
+        "changes": [
+          "添加黑白名单（SPEC D17）：setAccessMode(denylistOn, allowlistOn) 各自开关黑名单与白名单，setAccessList(list, players, listed) 批量加入或移除（list 1 = 黑名单、2 = 白名单）；查询 accessMode()、accessListed(player)、canPlay(player)。黑名单优先：在黑名单上一律拒绝，即使也在白名单上；白名单打开时只有名单上的人能玩。",
+          "只挡下注（placeBet／placeBets），被挡时 revert PlayerNotAllowed(player)；lock、reveal、claim、withdraw 不受名单影响，移出名单不会卡住已押的钱。",
+          "名单存在链上、公开可查；合约不能枚举名单，管理页由 AccessListUpdated 事件重建。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级；升级后两个开关默认关闭，行为不变。"
+        ]
+      },
+      {
+        "version": "1.0.1",
+        "date": "2026-11-24",
+        "changes": [
+          "添加 version()：回报游戏识别码与版本号；新版 GameRouterV2 只允许升级到同款游戏的 impl。",
+          "游戏规则、storage 与其他函数和 v1.0.0 相同，可以直接升级。"
+        ]
+      },
+      {
+        "version": "1.0.0",
+        "date": "2026-11-23",
+        "changes": [
+          "初版（无 daemon）：结果只由区块 hash 决定，玩家或游戏钱包自行开奖、开牌、领奖；庄家资金不足时无法开局。",
+          "这一版没有 version()，管理页以合约 code hash 辨识。"
+        ]
+      }
+    ],
+    "unversioned": [
+      {
+        "version": "1.0.0",
+        "runtimeHash": "0xe53ca0d194c7a8a6747017d36d5f3c54b98cc49d0c016c623eed2945a594f668"
+      }
+    ]
+  },
+  "blackjack": {
+    "releases": [
+      {
+        "version": "1.1.0",
+        "date": "2026-12-05",
+        "changes": [
+          "添加黑白名单（SPEC D17）：setAccessMode(denylistOn, allowlistOn) 各自开关黑名单与白名单，setAccessList(list, players, listed) 批量加入或移除（list 1 = 黑名单、2 = 白名单）；查询 accessMode()、accessListed(player)、canPlay(player)。黑名单优先：在黑名单上一律拒绝，即使也在白名单上；白名单打开时只有名单上的人能玩。",
+          "只挡开局（createRound），被挡时 revert PlayerNotAllowed(player)；要牌／停牌、settle、withdraw 不受名单影响，移出名单不会卡住已押的钱。",
+          "名单存在链上、公开可查；合约不能枚举名单，管理页由 AccessListUpdated 事件重建。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级；升级后两个开关默认关闭，行为不变。"
+        ]
+      },
+      {
+        "version": "1.0.0",
+        "date": "2026-12-04",
+        "changes": [
+          "初版（无 daemon）：S17、黑杰克 3:2、和局退本金，只有要牌与停牌；每局一副新牌，每张牌由要牌那笔交易所在区块的 hash 决定。",
+          "玩家可指定游戏钱包（delegate）代送要牌、停牌；超过行动期限或区块 hash 过期，该局判输押注。",
+          "setMinStake 后才能开放代币；setMaxStake 可设单局上限（0 = 不限）；setActionWindow 调整行动期限（1～600 秒）。开局时庄家锁定押注的 1.5 倍。"
+        ]
+      }
+    ]
+  },
+  "pai-gow": {
+    "releases": [
+      {
+        "version": "1.1.0",
+        "date": "2026-12-05",
+        "changes": [
+          "添加黑白名单（SPEC D17）：setAccessMode(denylistOn, allowlistOn) 各自开关黑名单与白名单，setAccessList(list, players, listed) 批量加入或移除（list 1 = 黑名单、2 = 白名单）；查询 accessMode()、accessListed(player)、canPlay(player)。黑名单优先：在黑名单上一律拒绝，即使也在白名单上；白名单打开时只有名单上的人能玩。",
+          "只挡下注（placeBet／placeBets），被挡时 revert PlayerNotAllowed(player)；lock、reveal、claim、withdraw 不受名单影响，移出名单不会卡住已押的钱。",
+          "名单存在链上、公开可查；合约不能枚举名单，管理页由 AccessListUpdated 事件重建。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级；升级后两个开关默认关闭，行为不变。"
+        ]
+      },
+      {
+        "version": "1.0.0",
+        "date": "2026-12-04",
+        "changes": [
+          "初版（无 daemon）：小牌九，32 张骨牌，闲、庄各两张不配牌直接比；只能押闲，同一局所有玩家共用一手闲牌，平手与 0 点归庄。",
+          "牌只由锁定区块的 hash 决定，任何人可用 computeTiles／handScore 重算；第一注开局，玩家或游戏钱包自行锁定、开奖、领奖。",
+          "合约默认 2 倍；setMultiplierBps 上限是公平赔率 fairMultiplierBps()（2.0214 倍）。部署页默认带 setMultiplierBps(19400)，即 1.94 倍。"
+        ]
+      }
+    ]
+  },
+  "fruit-machine": {
+    "releases": [
+      {
+        "version": "1.3.0",
+        "date": "2026-12-05",
+        "changes": [
+          "添加黑白名单（SPEC D17）：setAccessMode(denylistOn, allowlistOn) 各自开关黑名单与白名单，setAccessList(list, players, listed) 批量加入或移除（list 1 = 黑名单、2 = 白名单）；查询 accessMode()、accessListed(player)、canPlay(player)。黑名单优先：在黑名单上一律拒绝，即使也在白名单上；白名单打开时只有名单上的人能玩。",
+          "只挡存入游戏余额（deposit）与转盘（spin／spinFor，检查的是玩家本人，不是代送的 delegate），被挡时 revert PlayerNotAllowed(player)；settle、withdraw 不受名单影响，移出名单不会卡住已押的钱。",
+          "名单存在链上、公开可查；合约不能枚举名单，管理页由 AccessListUpdated 事件重建。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级；升级后两个开关默认关闭，行为不变。"
+        ]
+      },
+      {
+        "version": "1.2.0",
+        "date": "2026-12-04",
+        "changes": [
+          "概率可调：owner 用 setOdds 设置进 LUCK 的概率、24 格普通停格权重、15 个 LUCK 节目的权重，每次设置产生新的一版；odds(版本) 可查每一版与各图案返还率。",
+          "每次转盘记下下注时生效的版本（getSpin 的 oddsId），结算照那一版开奖：改概率不会影响已下注、未结算的转盘。",
+          "设置时合约当场算出 8 种押注的长期返还率，任何一种超过 100% 就拒绝（RtpAboveMaximum）；庄家保留额与概率表无关。内置表（第 0 版）维持 原型试玩页的 fruit-rtp96-v1。",
+          "computeResult(hash, id) 改为 view：用该转盘的版本；添加 computeResultWith(hash, id, 版本)、rtpOf、currentOddsId。"
+        ]
+      },
+      {
+        "version": "1.1.0",
+        "date": "2026-12-04",
+        "changes": [
+          "游戏余额：deposit(token, amount, delegate) 充值并指定游戏钱包，之后玩家本人或游戏钱包用 spinFor 从余额下注，不再每次跳钱包；这种转盘的派彩记回游戏余额。",
+          "游戏余额只有玩家本人能 withdraw 领出；setDelegate(0) 撤销游戏钱包。游戏钱包外泄时最多损失游戏余额，派彩不会被转走。",
+          "v1.0.0 的 router 可直接升级（storage 只在空位加字段）。"
+        ]
+      },
+      {
+        "version": "1.0.0",
+        "date": "2026-12-04",
+        "changes": [
+          "初版（无 daemon）：经典水果机，24 格盘面、30% 进 LUCK 共 15 种节目，赔率照 原型试玩 fruit-rtp96-v1，8 种押注的长期返还率都是 96%；比倍不上链。",
+          "单人即时转盘：结果只由下注交易所在区块的 hash 决定，任何人可用 computeResult 重算；下一个区块起任何人都能结算，钱一律付给玩家，hash 过期判输。",
+          "庄家每笔锁住最差情况减押注（只押 BAR 时赔 200 倍）。原生币与 ERC20 都收；开放代币前必须设置最低押注与单一图案上限。"
+        ]
+      }
+    ]
+  },
+  "zha-jin-hua": {
+    "releases": [
+      {
+        "version": "1.1.0",
+        "date": "2026-12-06",
+        "changes": [
+          "添加黑白名单（SPEC D17）：setAccessMode(denylistOn, allowlistOn) 各自开关黑名单与白名单，setAccessList(list, players, listed) 批量加入或移除（list 1 = 黑名单、2 = 白名单）；查询 accessMode()、accessListed(player)、canPlay(player)。黑名单优先：在黑名单上一律拒绝，即使也在白名单上；白名单打开时只有名单上的人能玩。",
+          "只挡开局（createRound），被挡时 revert PlayerNotAllowed(player)；settle、withdraw 不受名单影响，移出名单不会卡住已押的钱。",
+          "名单存在链上、公开可查；合约不能枚举名单，管理页由 AccessListUpdated 事件重建。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级；升级后两个开关默认关闭，行为不变。"
+        ]
+      },
+      {
+        "version": "1.0.0",
+        "date": "2026-12-05",
+        "changes": [
+          "初版（无 daemon）：炸金花，每局一副新的 52 张牌，玩家与电脑各 3 张直接比牌（不上前端的跟注／加注回合）；牌型与比较照 原型：豹子＞顺金＞金花＞顺子＞对子＞单张，A 最大，A23 最小顺子，KA2 不算顺子，不比花色，完全相同算电脑赢。",
+          "牌只由开局交易所在区块的 hash 决定，任何人可用 dealHands／evaluateHand 重算；下一个区块起任何人都能结算，钱一律付给玩家；hash 过期判输。",
+          "默认 1.9466 倍，庄家优势 2.78%（同骰宝；原型的赢家拿整个底池是 2 倍、0.11%，全部来自平手归电脑）；setMultiplierBps 上限是公平倍率 fairMultiplierBps()（2.0022 倍），每局记下开局时的倍率。"
+        ]
+      }
+    ]
+  },
+  "niuniu": {
+    "releases": [
+      {
+        "version": "1.1.0",
+        "date": "2026-12-06",
+        "changes": [
+          "添加黑白名单（SPEC D17）：setAccessMode(denylistOn, allowlistOn) 各自开关黑名单与白名单，setAccessList(list, players, listed) 批量加入或移除（list 1 = 黑名单、2 = 白名单）；查询 accessMode()、accessListed(player)、canPlay(player)。黑名单优先：在黑名单上一律拒绝，即使也在白名单上；白名单打开时只有名单上的人能玩。",
+          "只挡开局（createRound），被挡时 revert PlayerNotAllowed(player)；settle、withdraw 不受名单影响，移出名单不会卡住已押的钱。",
+          "名单存在链上、公开可查；合约不能枚举名单，管理页由 AccessListUpdated 事件重建。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级；升级后两个开关默认关闭，行为不变。"
+        ]
+      },
+      {
+        "version": "1.0.0",
+        "date": "2026-12-04",
+        "changes": [
+          "初版（无 daemon）：斗牛，每局一副新的 52 张牌，玩家与庄家各 5 张，规则照 原型前端：5 张里有 3 张加起来是 10 的倍数就是有牛，另外 2 张的个位是牛几（个位 0 是牛牛）；有牛大过无牛，牛大的赢，一样就比最大的一张牌，不会平手。",
+          "完整倍率、庄家优势 0：赢家用自己牌型的倍率（牛牛 5 倍、牛九 4 倍、牛八 3 倍、牛七 2 倍，其余 1 倍），玩家输时付庄家牌型的倍率；开局玩家先付押注的 5 倍保证金、庄家同时锁住 5 倍，结算后多的退回。",
+          "牌只由开局交易所在区块的 hash 决定，任何人可用 dealHands／evaluateHand 重算；下一个区块起任何人都能结算，钱一律付给玩家；hash 过期没结算没收保证金。"
+        ]
+      }
+    ]
+  }
+}

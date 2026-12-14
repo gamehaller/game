@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>GH Arcade 运营首页</title>
+<meta name="referrer" content="no-referrer" />
+<meta name="theme-color" content="#e8463c" />
+<link rel="icon" type="image/png" href="gh-favicon.png" />
+<!-- Operator home: entry to deploy.html / admin.html / the lobby. Static, no wallet, no scripts. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+<link rel="stylesheet" href="game-ops.css" />
+<script src="i18n-dict.js"></script>
+<script src="i18n.js"></script>
+<style>
+  header.banner { margin: 18px 0 14px; border-radius: 18px; overflow: hidden; line-height: 0; }
+  header.banner img { display: block; width: 100%; height: auto; }
+  .intro { margin: 0 0 18px; }
+  .intro h1 { margin: 0; font-size: 28px; font-weight: 900; font-style: italic; letter-spacing: .03em; color: var(--cream); text-shadow: 2px 2px 0 var(--ink); }
+  .intro .tag { margin: 6px 0 0; font-size: 15px; color: rgba(247,236,210,.9); line-height: 1.6; }
+
+  .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 22px; }
+  .act {
+    display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: var(--radius); text-decoration: none; color: var(--text);
+    background: linear-gradient(165deg, var(--panel2), var(--panel)); border: 3px solid var(--ink);
+    box-shadow: var(--shadow), inset 0 0 0 1px rgba(247,233,200,.10); transition: transform .08s, box-shadow .08s;
+  }
+  .act:hover { color: var(--text); transform: translate(-1px, -2px); box-shadow: 5px 7px 0 var(--ink), inset 0 0 0 1px rgba(247,233,200,.18); }
+  .act:active { transform: translate(2px, 3px); box-shadow: 1px 1px 0 var(--ink); }
+  .act:focus-visible { outline: 3px solid var(--mint); outline-offset: 3px; }
+  .act .coin {
+    width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font-size: 22px; font-weight: 900;
+    border: 3px solid var(--ink); box-shadow: 0 4px 0 var(--ink);
+  }
+  .act.deploy .coin { background: radial-gradient(circle at 35% 30%, #ffe27a, var(--gold) 50%, var(--gold-press)); color: var(--on-gold); }
+  .act.admin .coin { background: radial-gradient(circle at 35% 30%, #7d95ff, var(--blue) 55%, #2238a6); color: var(--cream); }
+  .act.lobby .coin { background: radial-gradient(circle at 35% 30%, #ff8a80, var(--red) 55%, var(--red-deep)); color: #fff4e6; }
+  .act b { font-size: 18px; font-weight: 900; color: var(--cream); }
+  .act p { margin: 0; font-size: 13px; color: var(--muted); flex: 1; }
+  .act .go { align-self: flex-start; font-size: 13px; font-weight: 800; padding: 6px 12px; border-radius: 10px; border: 2px solid var(--ink); box-shadow: 0 3px 0 var(--ink); }
+  .act.deploy .go { background: var(--gold); color: var(--on-gold); }
+  .act.admin .go { background: var(--blue); color: var(--cream); }
+  .act.lobby .go { background: var(--red); color: #fff4e6; }
+
+  ol.flow { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  ol.flow li { display: flex; gap: 12px; align-items: flex-start; }
+  ol.flow .n {
+    flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 900; font-size: 14px;
+    background: var(--mint); color: var(--ink); border: 2px solid var(--ink); box-shadow: 0 3px 0 var(--ink);
+  }
+  ol.flow b { color: var(--cream); }
+  ol.flow p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; background: var(--field); border: 2px solid var(--ink); font-size: 14px; font-weight: 700; color: var(--cream); }
+  td.chips { display: flex; }
+  details.chip { padding: 0; }
+  details.chip > summary { list-style: none; cursor: pointer; padding: 6px 11px; border-radius: 999px; }
+  details.chip > summary::-webkit-details-marker { display: none; }
+  details.chip:hover, details.chip[open] { background: var(--blue); }
+  details.chip > summary:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+  /* Game screen preview: pure CSS (the page runs no script). It sits inside <summary>, the only part a
+     closed <details> renders. Desktop: on hover, or click to keep it open. Phones: a tap opens it over a
+     dimmed page; tapping anywhere closes it. */
+  .chip .shot {
+    display: none; position: absolute; z-index: 20; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%);
+    width: 180px; border: 3px solid var(--ink); border-radius: 18px; overflow: hidden; background: #0b1530;
+    box-shadow: 5px 6px 0 var(--ink), 0 0 0 2px rgba(246,228,187,.35); line-height: 0; pointer-events: none;
+  }
+  .chip .shot img { display: block; width: 100%; height: auto; }
+  .chip .shot.soon { line-height: 1.5; height: 120px; place-items: center; font-size: 13px; color: var(--muted); }
+  details.chip[open] .shot { display: block; }
+  details.chip[open] .shot.soon { display: grid; }
+  @media (hover: hover) and (min-width: 681px) {
+    details.chip:hover .shot { display: block; }
+    details.chip:hover .shot.soon { display: grid; }
+  }
+  ul.feats { margin: 0 0 12px; padding: 0; list-style: none; display: grid; gap: 10px; }
+  ul.feats li { position: relative; padding-left: 22px; font-size: 14px; color: rgba(247,236,210,.88); }
+  ul.feats li::before { content: "✦"; position: absolute; left: 0; top: 0; color: var(--gold); }
+  ul.feats b, p.para b, .banner b { color: var(--cream); }
+  .banner.warn b { color: #ffe6a3; }
+  p.para { margin: 0 0 10px; font-size: 14px; color: rgba(247,236,210,.88); }
+  .lead { font-size: 15px; }
+
+  @media (max-width: 680px) { .actions { grid-template-columns: 1fr; } }
+  @media (max-width: 680px), (hover: none) {
+    .chip .shot { position: fixed; left: 50%; top: 50%; bottom: auto; transform: translate(-50%, -50%); width: min(62vw, 260px); }
+    /* The open preview's backdrop belongs to the summary, so a tap anywhere toggles it closed. */
+    details.chip[open] > summary::before { content: ""; position: fixed; inset: 0; z-index: 19; background: rgba(4,6,18,.72); cursor: default; }
+  }
+  @media (max-width: 520px) { .intro h1 { font-size: 22px; } header.banner { border-radius: 14px; } }
+  @media (prefers-reduced-motion: reduce) { .act { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="banner">
+    <img src="banner-hall.webp" alt="游戏大厅" width="1600" height="534" />
+  </header>
+  <div class="intro">
+    <h1>十款链上游戏，一个后台轻松管理</h1>
+    <p class="tag">连接钱包，一次部署十款游戏。每款游戏的管理权都在你的钱包里，赔率怎么设、每局能下多少、何时更新版本，都由你决定。</p>
+  </div>
+
+  <p class="lead">游戏在链上运行。部署页、管理后台和游戏页面都可以直接放在静态网站上，无需自建服务器，也不用让电脑一直开着。</p>
+
+  <nav class="actions" aria-label="主要入口">
+    <a class="act deploy" href="deploy.html">
+      <span class="coin" aria-hidden="true">＋</span>
+      <b>部署游戏</b>
+      <p>选择区块链与游戏，用你的钱包完成部署。</p>
+      <span class="go">开始部署 →</span>
+    </a>
+    <a class="act admin" href="admin.html">
+      <span class="coin" aria-hidden="true">⚙</span>
+      <b>管理后台</b>
+      <p>赔率、下注限额、赔付资金、黑白名单与版本。</p>
+      <span class="go">进入后台 →</span>
+    </a>
+  </nav>
+
+  <section class="card">
+    <h2>大厅里有哪些游戏？</h2>
+    <table class="kv games-table">
+      <tr><td><i class="tag draw">开奖类</i></td><td class="chips"><details class="chip"><summary>猜正反<span class="shot"><img src="hall/coin.webp" alt="猜正反游戏画面" width="390" height="844" loading="lazy" /></span></summary></details><details class="chip"><summary>幸运数字<span class="shot"><img src="hall/lucky.webp" alt="幸运数字游戏画面" width="390" height="844" loading="lazy" /></span></summary></details><details class="chip"><summary>骰宝<span class="shot"><img src="hall/dice.webp" alt="骰宝游戏画面" width="390" height="844" loading="lazy" /></span></summary></details></td></tr>
+      <tr><td><i class="tag battle">对战类</i></td><td class="chips"><details class="chip"><summary>剪刀石头布<span class="shot"><img src="hall/ssp.webp" alt="剪刀石头布游戏画面" width="390" height="844" loading="lazy" /></span></summary></details><details class="chip"><summary>九点半<span class="shot"><img src="hall/ninehalf.webp" alt="九点半游戏画面" width="390" height="844" loading="lazy" /></span></summary></details><details class="chip"><summary>二十一点<span class="shot"><img src="hall/blackjack.webp" alt="二十一点游戏画面" width="390" height="844" loading="lazy" /></span></summary></details><details class="chip"><summary>牌九<span class="shot"><img src="hall/paigow.webp" alt="牌九游戏画面" width="390" height="844" loading="lazy" /></span></summary></details><details class="chip"><summary>斗牛<span class="shot"><img src="hall/niuniu.webp" alt="斗牛游戏画面" width="390" height="844" loading="lazy" /></span></summary></details><details class="chip"><summary>炸金花<span class="shot soon" role="img" aria-label="炸金花画面准备中">画面准备中</span></summary></details></td></tr>
+      <tr><td><i class="tag instant">机台类</i></td><td class="chips"><details class="chip"><summary>经典水果机<span class="shot"><img src="hall/fruit.webp" alt="经典水果机游戏画面" width="390" height="844" loading="lazy" /></span></summary></details></td></tr>
+    </table>
+    <p class="hint" style="margin:10px 0 0">把鼠标移到游戏名称上（手机点一下）可以看到游戏画面。</p>
+    <p class="hint" style="margin:8px 0 0">十款游戏都支持用所在链的原生币或代币下注。每款游戏的说明中都列出了赔率和庄家优势。经典水果机还可以调整中奖概率，返还率上限为 100%。</p>
+  </section>
+
+  <section class="card">
+    <h2>怎么上线？</h2>
+    <ol class="flow">
+      <li><span class="n">1</span><div><b>连接钱包。</b><p>打开<a href="deploy.html">部署页</a>，选择要使用的区块链，例如以太坊或币安智能链。</p></div></li>
+      <li><span class="n">2</span><div><b>部署游戏。</b><p>如果这条链上还没有可共用的部署工具，需要先用一笔交易创建工具，再用一笔交易部署十款游戏。已有工具时，只需后一笔交易。</p></div></li>
+      <li><span class="n">3</span><div><b>设置游戏。</b><p>用刚才的钱包登录<a href="admin.html">管理后台</a>，设置每款游戏的赔率和下注限额，准备好赔付资金。</p></div></li>
+      <li><span class="n">4</span><div><b>发布页面。</b><p>把随附的游戏页面上传到网站。如果你已有自己的游戏大厅，也可以按照对接说明接入这十款游戏。</p></div></li>
+    </ol>
+  </section>
+
+  <section class="card">
+    <h2>日常运营能做什么？</h2>
+    <ul class="feats">
+      <li><b>调整规则。</b>每款游戏的赔率和下注限额都可以单独设置。</li>
+      <li><b>选择版本。</b>在后台查看新旧版本有哪些变化，再决定升级还是退回旧版。</li>
+      <li><b>管理参与资格。</b>每款游戏都有独立的黑名单和白名单，同时在两份名单中时，以黑名单为准。限制只影响下注、开局等操作，玩家仍可领奖和提现。</li>
+    </ul>
+    <div class="banner info" style="margin-bottom:0">每局开始前，系统都会检查可用资金。如果资金不够支付这一局可能产生的最高奖金，游戏就不会开局。</div>
+  </section>
+
+  <section class="card">
+    <h2>玩家只需在下注时确认</h2>
+    <p class="para">玩家用自己的钱包确认下注后，浏览器会自动提交开奖和领奖请求，无需每一步都打开钱包。玩家需要提前预留这些操作所需的链上手续费。</p>
+    <p class="para">换设备后，玩家可以用原来的钱包再次签署同一条消息。只要签名与之前一致，就能恢复自动操作功能。</p>
+    <p class="para">玩经典水果机时，玩家可以先存入游戏余额，之后连续转动，无需每次都确认。</p>
+  </section>
+
+  <section class="card">
+    <h2>开奖结果可以查验</h2>
+    <p class="para">游戏规则、赔率和每一局的结果都能在链上查看。游戏根据指定区块的哈希值计算结果。</p>
+    <div class="banner warn" style="margin-bottom:0"><b>负责生成区块的人有可能影响开奖结果。</b>这套开奖方式的前提是这些人不参与下注。选择区块链和设置下注上限时，请把这一风险考虑在内。</div>
+  </section>
+</div>
+</body>
+</html>

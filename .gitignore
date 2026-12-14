@@ -1,0 +1,5 @@
+contract/out/
+contract/cache/
+contract/lib/
+node_modules/
+.DS_Store
