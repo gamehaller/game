@@ -3,6 +3,15 @@
   "scissor-stone-paper": {
     "releases": [
       {
+        "version": "1.2.0",
+        "date": "2026-12-15",
+        "changes": [
+          "添加链上代币清单（SPEC D19）：tokenList() 返回所有曾经开放过的代币（setTokenAllowed(token, true)），依第一次开放的顺序、不重复；停止开放的代币仍留在清单里，方便查看与提出剩余资金，是否开放仍以 isTokenAllowed(token) 为准。",
+          "管理页改用 tokenList() 列出代币，不再依赖查询 TokenAllowed 事件（部分 RPC 限制事件查询的区块范围）。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级。升级前开放的代币不在清单里：对已开放的代币再调用一次 setTokenAllowed(token, true) 即补登，设置不变（管理页有「补登」按钮）。"
+        ]
+      },
+      {
         "version": "1.1.0",
         "date": "2026-12-05",
         "changes": [
@@ -47,6 +56,15 @@
   },
   "nine-and-half": {
     "releases": [
+      {
+        "version": "1.2.0",
+        "date": "2026-12-15",
+        "changes": [
+          "添加链上代币清单（SPEC D19）：tokenList() 返回所有曾经开放过的代币（setTokenAllowed(token, true)），依第一次开放的顺序、不重复；停止开放的代币仍留在清单里，方便查看与提出剩余资金，是否开放仍以 isTokenAllowed(token) 为准。",
+          "管理页改用 tokenList() 列出代币，不再依赖查询 TokenAllowed 事件（部分 RPC 限制事件查询的区块范围）。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级。升级前开放的代币不在清单里：对已开放的代币再调用一次 setTokenAllowed(token, true) 即补登，设置不变（管理页有「补登」按钮）。"
+        ]
+      },
       {
         "version": "1.1.0",
         "date": "2026-12-05",
@@ -93,6 +111,15 @@
   "guess-coin": {
     "releases": [
       {
+        "version": "1.2.0",
+        "date": "2026-12-15",
+        "changes": [
+          "添加链上代币清单（SPEC D19）：tokenList() 返回所有曾经开放过的代币（setTokenAllowed(token, true)），依第一次开放的顺序、不重复；停止开放的代币仍留在清单里，方便查看与提出剩余资金，是否开放仍以 isTokenAllowed(token) 为准。",
+          "管理页改用 tokenList() 列出代币，不再依赖查询 TokenAllowed 事件（部分 RPC 限制事件查询的区块范围）。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级。升级前开放的代币不在清单里：对已开放的代币再调用一次 setTokenAllowed(token, true) 即补登，设置不变（管理页有「补登」按钮）。"
+        ]
+      },
+      {
         "version": "1.1.0",
         "date": "2026-12-05",
         "changes": [
@@ -128,6 +155,15 @@
   },
   "lucky-number": {
     "releases": [
+      {
+        "version": "1.2.0",
+        "date": "2026-12-15",
+        "changes": [
+          "添加链上代币清单（SPEC D19）：tokenList() 返回所有曾经开放过的代币（setTokenAllowed(token, true)），依第一次开放的顺序、不重复；停止开放的代币仍留在清单里，方便查看与提出剩余资金，是否开放仍以 isTokenAllowed(token) 为准。",
+          "管理页改用 tokenList() 列出代币，不再依赖查询 TokenAllowed 事件（部分 RPC 限制事件查询的区块范围）。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级。升级前开放的代币不在清单里：对已开放的代币再调用一次 setTokenAllowed(token, true) 即补登，设置不变（管理页有「补登」按钮）。"
+        ]
+      },
       {
         "version": "1.1.0",
         "date": "2026-12-05",
@@ -165,6 +201,15 @@
   "sic-bo": {
     "releases": [
       {
+        "version": "1.2.0",
+        "date": "2026-12-15",
+        "changes": [
+          "添加链上代币清单（SPEC D19）：tokenList() 返回所有曾经开放过的代币（setTokenAllowed(token, true)），依第一次开放的顺序、不重复；停止开放的代币仍留在清单里，方便查看与提出剩余资金，是否开放仍以 isTokenAllowed(token) 为准。",
+          "管理页改用 tokenList() 列出代币，不再依赖查询 TokenAllowed 事件（部分 RPC 限制事件查询的区块范围）。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级。升级前开放的代币不在清单里：对已开放的代币再调用一次 setTokenAllowed(token, true) 即补登，设置不变（管理页有「补登」按钮）。"
+        ]
+      },
+      {
         "version": "1.1.0",
         "date": "2026-12-05",
         "changes": [
@@ -201,6 +246,15 @@
   "blackjack": {
     "releases": [
       {
+        "version": "1.2.0",
+        "date": "2026-12-15",
+        "changes": [
+          "添加链上代币清单（SPEC D19）：tokenList() 返回所有曾经开放过的代币（setTokenAllowed(token, true)），依第一次开放的顺序、不重复；停止开放的代币仍留在清单里，方便查看与提出剩余资金，是否开放仍以 isTokenAllowed(token) 为准。",
+          "管理页改用 tokenList() 列出代币，不再依赖查询 TokenAllowed 事件（部分 RPC 限制事件查询的区块范围）。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级。升级前开放的代币不在清单里：对已开放的代币再调用一次 setTokenAllowed(token, true) 即补登，设置不变（管理页有「补登」按钮）。"
+        ]
+      },
+      {
         "version": "1.1.0",
         "date": "2026-12-05",
         "changes": [
@@ -224,6 +278,15 @@
   "pai-gow": {
     "releases": [
       {
+        "version": "1.2.0",
+        "date": "2026-12-15",
+        "changes": [
+          "添加链上代币清单（SPEC D19）：tokenList() 返回所有曾经开放过的代币（setTokenAllowed(token, true)），依第一次开放的顺序、不重复；停止开放的代币仍留在清单里，方便查看与提出剩余资金，是否开放仍以 isTokenAllowed(token) 为准。",
+          "管理页改用 tokenList() 列出代币，不再依赖查询 TokenAllowed 事件（部分 RPC 限制事件查询的区块范围）。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级。升级前开放的代币不在清单里：对已开放的代币再调用一次 setTokenAllowed(token, true) 即补登，设置不变（管理页有「补登」按钮）。"
+        ]
+      },
+      {
         "version": "1.1.0",
         "date": "2026-12-05",
         "changes": [
@@ -246,6 +309,15 @@
   },
   "fruit-machine": {
     "releases": [
+      {
+        "version": "1.4.0",
+        "date": "2026-12-15",
+        "changes": [
+          "添加链上代币清单（SPEC D19）：tokenList() 返回所有曾经开放过的代币（setTokenAllowed(token, true)），依第一次开放的顺序、不重复；停止开放的代币仍留在清单里，方便查看与提出剩余资金，是否开放仍以 isTokenAllowed(token) 为准。",
+          "管理页改用 tokenList() 列出代币，不再依赖查询 TokenAllowed 事件（部分 RPC 限制事件查询的区块范围）。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级。升级前开放的代币不在清单里：对已开放的代币再调用一次 setTokenAllowed(token, true) 即补登，设置不变（管理页有「补登」按钮）。"
+        ]
+      },
       {
         "version": "1.3.0",
         "date": "2026-12-05",
@@ -289,6 +361,15 @@
   "zha-jin-hua": {
     "releases": [
       {
+        "version": "1.2.0",
+        "date": "2026-12-15",
+        "changes": [
+          "添加链上代币清单（SPEC D19）：tokenList() 返回所有曾经开放过的代币（setTokenAllowed(token, true)），依第一次开放的顺序、不重复；停止开放的代币仍留在清单里，方便查看与提出剩余资金，是否开放仍以 isTokenAllowed(token) 为准。",
+          "管理页改用 tokenList() 列出代币，不再依赖查询 TokenAllowed 事件（部分 RPC 限制事件查询的区块范围）。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级。升级前开放的代币不在清单里：对已开放的代币再调用一次 setTokenAllowed(token, true) 即补登，设置不变（管理页有「补登」按钮）。"
+        ]
+      },
+      {
         "version": "1.1.0",
         "date": "2026-12-06",
         "changes": [
@@ -311,6 +392,15 @@
   },
   "niuniu": {
     "releases": [
+      {
+        "version": "1.2.0",
+        "date": "2026-12-15",
+        "changes": [
+          "添加链上代币清单（SPEC D19）：tokenList() 返回所有曾经开放过的代币（setTokenAllowed(token, true)），依第一次开放的顺序、不重复；停止开放的代币仍留在清单里，方便查看与提出剩余资金，是否开放仍以 isTokenAllowed(token) 为准。",
+          "管理页改用 tokenList() 列出代币，不再依赖查询 TokenAllowed 事件（部分 RPC 限制事件查询的区块范围）。",
+          "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级。升级前开放的代币不在清单里：对已开放的代币再调用一次 setTokenAllowed(token, true) 即补登，设置不变（管理页有「补登」按钮）。"
+        ]
+      },
       {
         "version": "1.1.0",
         "date": "2026-12-06",

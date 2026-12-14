@@ -597,7 +597,7 @@ contract PaiGowV2Test is PaiGowV2Base {
         (bytes32 id, uint16 major, uint16 minor, uint16 patch) = game.version();
         assertEq(id, keccak256("game.pai-gow"));
         assertEq(id, PAI_GOW_GAME_ID);
-        assertEq(abi.encode(major, minor, patch), abi.encode(uint16(1), uint16(1), uint16(0)));
+        assertEq(abi.encode(major, minor, patch), abi.encode(uint16(1), uint16(2), uint16(0)));
     }
 
     // GameRouterV2 keeps a pai gow router on pai gow impls (SPEC §5.3).

@@ -22,6 +22,20 @@ import {ZhaJinHuaV2Impl} from "./zha-jin-hua/ZhaJinHuaV2Impl.sol";
 import {ZjhOutcome} from "./zha-jin-hua/ZhaJinHuaStorageV2.sol";
 import {NiuniuV2Impl} from "./niuniu/NiuniuV2Impl.sol";
 import {PlayerAccessV2, ACCESS_ALLOWLIST} from "./PlayerAccessV2.sol";
+import {TokenListV2} from "./TokenListV2.sol";
+
+// What every game has for its token allowlist (SPEC D19).
+interface ITokenGame {
+    function setTokenAllowed(address token, bool allowed) external;
+    function isTokenAllowed(address token) external view returns (bool);
+    function tokenList() external view returns (address[] memory);
+}
+
+// Settings some games require before a token can be allowed.
+interface ITokenPrereqs {
+    function setMinStake(address token, uint256 minStake_) external;
+    function setMaxSymbolStake(address token, uint256 maxSymbolStake_) external;
+}
 
 // End to end with the real V2 impls: one-tx deploy through the factory, then a full
 // round played with the main wallet signing only the bet and a second address (the
@@ -81,8 +95,8 @@ contract GameFactoryV2Test is Test {
         ];
         // Minor and patch per game, same order (every game added the access lists of SPEC D17
         // in its next minor: v1.1.0, the fruit machine v1.3.0 after its game balance in v1.1.0
-        // and adjustable odds in v1.2.0).
-        uint16[10] memory minors = [uint16(1), 1, 1, 1, 1, 1, 1, 3, 1, 1];
+        // and adjustable odds in v1.2.0; then the token list of SPEC D19: v1.2.0, fruit v1.4.0).
+        uint16[10] memory minors = [uint16(2), 2, 2, 2, 2, 2, 2, 4, 2, 2];
         uint16[10] memory patches = [uint16(0), 0, 0, 0, 0, 0, 0, 0, 0, 0];
         for (uint256 i = 0; i < impls.length; i++) {
             (bytes32 game, uint16 major, uint16 minor, uint16 patch) =
@@ -90,6 +104,74 @@ contract GameFactoryV2Test is Test {
             assertEq(game, keccak256(bytes(ids[i])));
             assertEq(abi.encode(major, minor, patch), abi.encode(uint16(1), minors[i], patches[i]));
         }
+    }
+
+    function _allow(ITokenGame g, address token, bool allowed) internal {
+        vm.startPrank(operator);
+        if (allowed) {
+            // Only some games have these; a revert just means the game does not need it.
+            (bool ok,) = address(g).call(abi.encodeCall(ITokenPrereqs.setMinStake, (token, 1)));
+            (ok,) = address(g).call(abi.encodeCall(ITokenPrereqs.setMaxSymbolStake, (token, 1 ether)));
+            ok;
+        }
+        g.setTokenAllowed(token, allowed);
+        vm.stopPrank();
+    }
+
+    function _assertList(ITokenGame g, address[] memory want) internal view {
+        address[] memory got = g.tokenList();
+        assertEq(abi.encode(got), abi.encode(want));
+    }
+
+    // SPEC D19: tokenList() holds every token ever allowed, once each, in the order first
+    // allowed; disallowing keeps it listed; allowing an already allowed token again lists it
+    // if missing (the admin page's catch-up after an upgrade) and is otherwise a no-op.
+    function test_EveryV2KindListsAllowedTokens() public {
+        address tokA = address(0x70CA);
+        address tokB = address(0x70CB);
+        for (uint256 i = 0; i < impls.length; i++) {
+            vm.prank(operator);
+            ITokenGame g = ITokenGame(factory.deploy(GameFactory.GameKind(i), impls[i], new GameFactory.Call[](0)));
+            assertEq(g.tokenList().length, 0);
+
+            _allow(g, NATIVE, true);
+            _allow(g, tokA, true);
+            _allow(g, NATIVE, true);
+            address[] memory want = new address[](2);
+            want[0] = NATIVE;
+            want[1] = tokA;
+            _assertList(g, want);
+
+            _allow(g, tokA, false);
+            _allow(g, tokB, false); // never allowed: stays off the list
+            assertFalse(g.isTokenAllowed(tokA));
+            _assertList(g, want);
+
+            _allow(g, tokA, true);
+            assertTrue(g.isTokenAllowed(tokA));
+            _assertList(g, want);
+        }
+    }
+
+    // Allowing through the factory's setup lists the token from the deploying transaction.
+    function test_SetupAllowListsToken() public {
+        GameFactory.Call[] memory setup = new GameFactory.Call[](1);
+        setup[0] = _call(abi.encodeCall(IGuessCoinV1.setTokenAllowed, (NATIVE, true)), 0);
+        vm.prank(operator);
+        address router = factory.deploy(GameFactory.GameKind.GuessCoin, impls[uint256(GameFactory.GameKind.GuessCoin)], setup);
+        address[] memory got = TokenListV2(router).tokenList();
+        assertEq(got.length, 1);
+        assertEq(got[0], NATIVE);
+    }
+
+    // Only the owner changes the allowlist, so only the owner grows the list.
+    function test_TokenListOwnerOnly() public {
+        vm.prank(operator);
+        ITokenGame g = ITokenGame(factory.deploy(GameFactory.GameKind.SicBo, impls[uint256(GameFactory.GameKind.SicBo)], new GameFactory.Call[](0)));
+        vm.prank(player);
+        vm.expectRevert();
+        g.setTokenAllowed(NATIVE, true);
+        assertEq(g.tokenList().length, 0);
     }
 
     // Through the router (fallback -> delegatecall) version() answers the same.

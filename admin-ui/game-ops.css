@@ -36,24 +36,26 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 
 /* ---------- arcade banner header (header-bg.webp: yellow, checkered floor, mascot cabinets on the right) ---------- */
 header.top {
-  position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 8px 10px; flex-wrap: wrap;
-  margin: 6px 0 18px; padding: 18px 34% 58px 22px; min-height: 170px; aspect-ratio: 7 / 2; align-content: flex-start; /* the art is 3:1: only empty yellow at its top is cut */
+  position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 14px 16px; flex-wrap: wrap;
+  container-type: inline-size;
+  margin: 6px 0 18px; padding: 2.4% 34% 7.6% 3.4%; min-height: 170px; aspect-ratio: 7 / 2; align-content: center; /* the art is 3:1: only empty yellow at its top is cut; bottom padding keeps text above the floor stripe */
   background: #ffc21a url(header-bg.webp) right bottom / cover no-repeat;
   border: 3px solid var(--ink); border-radius: 18px; box-shadow: var(--shadow);
 }
 header.top .logo { display: none; }
-header.top .title { flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; }
-header.top .kicker { font-size: 12px; font-weight: 900; letter-spacing: .18em; color: var(--ink); opacity: .75; }
+header.top .title { flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; gap: .2em; }
+header.top .kicker { font-size: clamp(12px, 2.6cqi, 20px); font-weight: 900; letter-spacing: .18em; color: var(--ink); opacity: .75; }
 header.top h1 {
-  margin: 0; font-size: 38px; line-height: 1.1; font-weight: 900; font-style: italic; letter-spacing: .04em; color: var(--cream);
-  -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill;
-  text-shadow: 3px 3px 0 var(--red), 5px 5px 0 var(--ink);
+  margin: 0; font-size: clamp(26px, 10.5cqi, 80px); line-height: 1.1; font-weight: 900; font-style: italic; letter-spacing: .04em; color: var(--cream);
+  -webkit-text-stroke: clamp(2px, .45cqi, 3px) var(--ink); paint-order: stroke fill;
+  text-shadow: .06em .06em 0 var(--red), .1em .1em 0 var(--ink);
 }
-header.top nav { flex-basis: 100%; display: flex; justify-content: flex-start; gap: 14px; }
-header.top nav a { font-size: 13px; font-weight: 900; color: var(--ink); text-decoration: none; }
+header.top nav { flex-basis: 100%; display: flex; justify-content: flex-start; gap: clamp(14px, 3.5cqi, 28px); }
+header.top nav a { font-size: clamp(13px, 2.7cqi, 20px); font-weight: 900; color: var(--ink); text-decoration: none; }
 header.top nav a:hover { text-decoration: underline; color: var(--ink); }
 header.top .pill { background: rgba(7,11,31,.82); color: var(--cream); border: 2px solid var(--ink); }
-header.top button { background: var(--blue); color: var(--cream); }
+header.top button { background: var(--blue); color: var(--cream); font-size: clamp(14px, 2.8cqi, 22px); padding: .55em 1.2em; }
+header.top .pill { font-size: clamp(13px, 2.4cqi, 18px); }
 header.top button:hover:not(:disabled) { background: #3d5fe6; }
 
 .pill { display: inline-block; padding: 4px 10px; border-radius: 999px; background: rgba(247,233,200,.08); font-size: 13px; }
@@ -307,6 +309,11 @@ table.grid tbody tr:hover td { background: rgba(247,233,200,.04); }
 @media (max-width: 520px) {
   header.top { padding: 14px 30% 40px 14px; min-height: 150px; aspect-ratio: auto; background-size: auto 100%; }
   header.top h1 { font-size: 26px; }
+  header.top { gap: 8px; padding-right: 32%; }
+  header.top nav { gap: 4px 10px; flex-wrap: wrap; }
+  header.top nav a { font-size: 12px; }
+  header.top .pill { font-size: 11px; padding: 3px 8px; }
+  header.top button { font-size: 13px; padding: 6px 12px; }
 }
 @media (prefers-reduced-motion: reduce) { button { transition: none; } }
 @media (max-width: 520px) {

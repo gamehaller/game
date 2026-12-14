@@ -15,6 +15,7 @@ import {
 import {GameProxyStorage, GAME_PROXY_STORAGE_SLOT} from "../GameProxyStorage.sol";
 import {IGameVersion} from "../IGameVersion.sol";
 import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
+import {TokenList, TokenListV2} from "../TokenListV2.sol";
 import {IPaiGowV2, PAI_GOW_GAME_ID} from "./IPaiGowV2.sol";
 
 // Pai gow (小牌九) against the house without an operator (contract/src/SPEC.md §3, §3.8).
@@ -35,12 +36,12 @@ import {IPaiGowV2, PAI_GOW_GAME_ID} from "./IPaiGowV2.sol";
 //   28 雜五(1,4) 29 雜五(2,3)  30 丁三(1,2)  31 二四(2,4)
 // so a tile's pair is id >> 1 and its rank (15 for 天 ... 1 for 雜五, 0 for 丁三 / 二四)
 // is 15 - (id >> 1).
-contract PaiGowV2Impl is IPaiGowV2, IGameVersion, PlayerAccessV2 {
+contract PaiGowV2Impl is IPaiGowV2, IGameVersion, PlayerAccessV2, TokenListV2 {
     using SafeERC20 for IERC20;
 
     // This impl's release (SPEC §5.3).
     uint16 internal constant VERSION_MAJOR = 1;
-    uint16 internal constant VERSION_MINOR = 1;
+    uint16 internal constant VERSION_MINOR = 2;
     uint16 internal constant VERSION_PATCH = 0;
 
     uint32 public constant BPS = 10_000;
@@ -138,6 +139,10 @@ contract PaiGowV2Impl is IPaiGowV2, IGameVersion, PlayerAccessV2 {
 
     function _access() internal view override returns (PlayerAccess storage) {
         return PaiGowStorageV2Lib.get().access;
+    }
+
+    function _tokenListStorage() internal view override returns (TokenList storage) {
+        return PaiGowStorageV2Lib.get().tokenList;
     }
 
     function _checkOwner() internal view override onlyOwner {}
@@ -741,6 +746,7 @@ contract PaiGowV2Impl is IPaiGowV2, IGameVersion, PlayerAccessV2 {
     // token = NATIVE (address(0)) allows betting the native coin.
     function setTokenAllowed(address token, bool allowed) external onlyOwner {
         PaiGowStorageV2Lib.get().allowedTokens[token] = allowed;
+        if (allowed) _listToken(token);
         emit TokenAllowed(token, allowed);
     }
 

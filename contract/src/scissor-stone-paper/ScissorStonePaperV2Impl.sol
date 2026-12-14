@@ -14,6 +14,7 @@ import {
 import {GameProxyStorage, GAME_PROXY_STORAGE_SLOT} from "../GameProxyStorage.sol";
 import {IGameVersion, GameIds} from "../IGameVersion.sol";
 import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
+import {TokenList, TokenListV2} from "../TokenListV2.sol";
 import {IScissorStonePaperV1} from "./IScissorStonePaperV1.sol";
 
 // Daemon-less scissor-stone-paper (see contract/src/SPEC.md §4), deployed behind a GameRouter.
@@ -30,13 +31,13 @@ import {IScissorStonePaperV1} from "./IScissorStonePaperV1.sol";
 //   or the createBlock hash expired) loses the stake to the house. Nothing is refunded.
 // Whatever the house wins (or gets back on a draw) returns to houseBalance.
 // Fairness assumes the block producer does not play (it can grind the block hash).
-contract ScissorStonePaperV2Impl is IScissorStonePaperV1, IGameVersion, PlayerAccessV2 {
+contract ScissorStonePaperV2Impl is IScissorStonePaperV1, IGameVersion, PlayerAccessV2, TokenListV2 {
     using SafeERC20 for IERC20;
 
     // This impl's release (SPEC §5.3). Bump it with every change and add the release to
     // admin-ui/tools/releases.json; tools/build-bytecode.sh refuses a mismatch.
     uint16 internal constant VERSION_MAJOR = 1;
-    uint16 internal constant VERSION_MINOR = 1;
+    uint16 internal constant VERSION_MINOR = 2;
     uint16 internal constant VERSION_PATCH = 0;
     using EnumerableSet for EnumerableSet.UintSet;
 
@@ -144,6 +145,10 @@ contract ScissorStonePaperV2Impl is IScissorStonePaperV1, IGameVersion, PlayerAc
 
     function _access() internal view override returns (PlayerAccess storage) {
         return ScissorStonePaperStorageV2Lib.getV2().access;
+    }
+
+    function _tokenListStorage() internal view override returns (TokenList storage) {
+        return ScissorStonePaperStorageV2Lib.getV2().tokenList;
     }
 
     function _checkOwner() internal view override onlyOwner {}
@@ -628,6 +633,7 @@ contract ScissorStonePaperV2Impl is IScissorStonePaperV1, IGameVersion, PlayerAc
         ScissorStonePaperStorageV2 storage s = ScissorStonePaperStorageV2Lib.getV2();
         if (allowed && s.minStakes[token] == 0) revert MinStakeNotSet(token);
         s.allowedTokens[token] = allowed;
+        if (allowed) _listToken(token);
         emit TokenAllowed(token, allowed);
     }
 

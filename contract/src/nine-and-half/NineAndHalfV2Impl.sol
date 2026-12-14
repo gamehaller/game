@@ -10,6 +10,7 @@ import {GameProxyStorage, GAME_PROXY_STORAGE_SLOT} from "../GameProxyStorage.sol
 import {IGameVersion, GameIds} from "../IGameVersion.sol";
 import {INineAndHalfV1} from "./INineAndHalfV1.sol";
 import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
+import {TokenList, TokenListV2} from "../TokenListV2.sol";
 
 // Daemon-less nine-and-a-half (九點半, see contract/src/SPEC.md §4), deployed behind a GameRouter.
 // Same ABI as V1 plus the house-liquidity functions. Every round is the creator against
@@ -27,13 +28,13 @@ import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
 //   or the createBlock hash expired) forfeits the whole deposit. Nothing is refunded.
 // Whatever the house is paid (including deposit - transfer on a loss) returns to houseBalance.
 // Fairness assumes the block producer does not play (it can grind the block hash).
-contract NineAndHalfV2Impl is INineAndHalfV1, IGameVersion, PlayerAccessV2 {
+contract NineAndHalfV2Impl is INineAndHalfV1, IGameVersion, PlayerAccessV2, TokenListV2 {
     using SafeERC20 for IERC20;
 
     // This impl's release (SPEC §5.3). Bump it with every change and add the release to
     // admin-ui/tools/releases.json; tools/build-bytecode.sh refuses a mismatch.
     uint16 internal constant VERSION_MAJOR = 1;
-    uint16 internal constant VERSION_MINOR = 1;
+    uint16 internal constant VERSION_MINOR = 2;
     uint16 internal constant VERSION_PATCH = 0;
     using EnumerableSet for EnumerableSet.UintSet;
 
@@ -153,6 +154,10 @@ contract NineAndHalfV2Impl is INineAndHalfV1, IGameVersion, PlayerAccessV2 {
 
     function _access() internal view override returns (PlayerAccess storage) {
         return NineAndHalfStorageV2Lib.getV2().access;
+    }
+
+    function _tokenListStorage() internal view override returns (TokenList storage) {
+        return NineAndHalfStorageV2Lib.getV2().tokenList;
     }
 
     function _checkOwner() internal view override onlyOwner {}
@@ -700,6 +705,7 @@ contract NineAndHalfV2Impl is INineAndHalfV1, IGameVersion, PlayerAccessV2 {
         NineAndHalfStorageV2 storage s = NineAndHalfStorageV2Lib.getV2();
         if (allowed && s.minStakes[token] == 0) revert MinStakeNotSet(token);
         s.allowedTokens[token] = allowed;
+        if (allowed) _listToken(token);
         emit TokenAllowed(token, allowed);
     }
 

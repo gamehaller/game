@@ -6,6 +6,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {GameProxyStorage, GAME_PROXY_STORAGE_SLOT} from "../GameProxyStorage.sol";
 import {IGameVersion} from "../IGameVersion.sol";
 import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
+import {TokenList, TokenListV2} from "../TokenListV2.sol";
 import {ZhaJinHuaStorageV2, ZhaJinHuaStorageV2Lib, ZjhRound, ZjhStatus, ZjhOutcome} from "./ZhaJinHuaStorageV2.sol";
 
 // Daemon-less zha jin hua (炸金花) against the house (contract/src/SPEC.md §4D), deployed behind
@@ -25,7 +26,7 @@ import {ZhaJinHuaStorageV2, ZhaJinHuaStorageV2Lib, ZjhRound, ZjhStatus, ZjhOutco
 // settles as a Forfeit of the stake: a refund would let a player who sees a loss coming
 // leave the round unsettled.
 // Fairness assumes the block producer does not play (it can grind block hashes, SPEC §2.3).
-contract ZhaJinHuaV2Impl is IGameVersion, PlayerAccessV2 {
+contract ZhaJinHuaV2Impl is IGameVersion, PlayerAccessV2, TokenListV2 {
     using SafeERC20 for IERC20;
 
     // version()'s game id. Kept here rather than in IGameVersion's GameIds so adding this
@@ -34,7 +35,7 @@ contract ZhaJinHuaV2Impl is IGameVersion, PlayerAccessV2 {
 
     // This impl's release (SPEC §5.3).
     uint16 internal constant VERSION_MAJOR = 1;
-    uint16 internal constant VERSION_MINOR = 1;
+    uint16 internal constant VERSION_MINOR = 2;
     uint16 internal constant VERSION_PATCH = 0;
 
     uint256 private constant BPS = 10_000;
@@ -183,6 +184,10 @@ contract ZhaJinHuaV2Impl is IGameVersion, PlayerAccessV2 {
 
     function _access() internal view override returns (PlayerAccess storage) {
         return ZhaJinHuaStorageV2Lib.get().access;
+    }
+
+    function _tokenListStorage() internal view override returns (TokenList storage) {
+        return ZhaJinHuaStorageV2Lib.get().tokenList;
     }
 
     function _checkOwner() internal view override onlyOwner {}
@@ -598,6 +603,7 @@ contract ZhaJinHuaV2Impl is IGameVersion, PlayerAccessV2 {
         ZhaJinHuaStorageV2 storage s = ZhaJinHuaStorageV2Lib.get();
         if (allowed && s.minStakes[token] == 0) revert MinStakeNotSet(token);
         s.allowedTokens[token] = allowed;
+        if (allowed) _listToken(token);
         emit TokenAllowed(token, allowed);
     }
 

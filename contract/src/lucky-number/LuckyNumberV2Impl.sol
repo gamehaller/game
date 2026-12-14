@@ -9,6 +9,7 @@ import {GameProxyStorage, GAME_PROXY_STORAGE_SLOT} from "../GameProxyStorage.sol
 import {IGameVersion, GameIds} from "../IGameVersion.sol";
 import {ILuckyNumberV1} from "./ILuckyNumberV1.sol";
 import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
+import {TokenList, TokenListV2} from "../TokenListV2.sol";
 
 // Lucky number (0..9) against the house without an operator (see contract/src/SPEC.md §3).
 // Same ABI as LuckyNumberV1Impl (plus additions); see Pick (LuckyNumberStorage) for what
@@ -24,13 +25,13 @@ import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
 //     and bets never Refunded; revealDeadline is display only.
 //   - Rounds advance lazily: placeBet advances the oldest open rounds, claim advances the
 //     rounds of its bets, and expireRound(s) means "advance" (SPEC §3.5).
-contract LuckyNumberV2Impl is ILuckyNumberV1, IGameVersion, PlayerAccessV2 {
+contract LuckyNumberV2Impl is ILuckyNumberV1, IGameVersion, PlayerAccessV2, TokenListV2 {
     using SafeERC20 for IERC20;
 
     // This impl's release (SPEC §5.3). Bump it with every change and add the release to
     // admin-ui/tools/releases.json; tools/build-bytecode.sh refuses a mismatch.
     uint16 internal constant VERSION_MAJOR = 1;
-    uint16 internal constant VERSION_MINOR = 1;
+    uint16 internal constant VERSION_MINOR = 2;
     uint16 internal constant VERSION_PATCH = 0;
 
     uint32 public constant BPS = 10_000;
@@ -138,6 +139,10 @@ contract LuckyNumberV2Impl is ILuckyNumberV1, IGameVersion, PlayerAccessV2 {
 
     function _access() internal view override returns (PlayerAccess storage) {
         return LuckyNumberStorageV2Lib.get().access;
+    }
+
+    function _tokenListStorage() internal view override returns (TokenList storage) {
+        return LuckyNumberStorageV2Lib.get().tokenList;
     }
 
     function _checkOwner() internal view override onlyOwner {}
@@ -822,6 +827,7 @@ contract LuckyNumberV2Impl is ILuckyNumberV1, IGameVersion, PlayerAccessV2 {
     // token = NATIVE (address(0)) allows betting the native coin.
     function setTokenAllowed(address token, bool allowed) external onlyOwner {
         LuckyNumberStorageV2Lib.get().allowedTokens[token] = allowed;
+        if (allowed) _listToken(token);
         emit TokenAllowed(token, allowed);
     }
 

@@ -5,6 +5,7 @@ pragma solidity ^0.8.20;
 // and seed simply stay 0) so the views and events stay ABI-identical.
 import {Round, Bet} from "./GuessCoinStorage.sol";
 import {PlayerAccess} from "../PlayerAccessV2.sol";
+import {TokenList} from "../TokenListV2.sol";
 
 // Own namespace: V2 is only deployed fresh (no V1 -> V2 upgrade), so it never reads V1 state.
 bytes32 constant GUESS_COIN_STORAGE_V2 = keccak256("game.guess-coin.storage.v2");
@@ -65,8 +66,10 @@ struct GuessCoinStorageV2 {
     // v1.1.0: player access lists (SPEC D17), two slots taken from __gap.
     PlayerAccess access;
 
+    // v1.2.0: on-chain token list (SPEC D19), two slots taken from __gap.
+    TokenList tokenList;
     // Reserve slots for future upgrades
-    uint256[32] __gap;
+    uint256[30] __gap;
 }
 
 library GuessCoinStorageV2Lib {

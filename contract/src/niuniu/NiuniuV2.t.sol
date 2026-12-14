@@ -356,7 +356,7 @@ contract NiuniuV2Test is Test {
     function test_Version() public view {
         (bytes32 g, uint16 ma, uint16 mi, uint16 pa) = game.version();
         assertEq(g, keccak256("game.niuniu"));
-        assertEq(abi.encode(ma, mi, pa), abi.encode(uint16(1), uint16(1), uint16(0)));
+        assertEq(abi.encode(ma, mi, pa), abi.encode(uint16(1), uint16(2), uint16(0)));
     }
 
     function test_Create_LocksDepositsAndWaitsForBlock() public {

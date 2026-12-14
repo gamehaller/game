@@ -238,7 +238,6 @@
  "合约 code 与本页内附的 GameFactory 逐字节相同。": "The contract code matches the GameFactory bundled with this page byte for byte.",
  "合约：请在钱包确认…": " contract: confirm in your wallet…",
  "合约拒绝：": "Rejected by the contract:",
- "合约没有「允许清单」的查询函数，这里列出原生币、部署时设置的代币、链上 TokenAllowed 事件找到的代币，以及你手动加入的代币。": "The contract cannot list its allowed tokens, so this shows the native coin, the tokens set at deployment, tokens found in on-chain TokenAllowed events, and tokens you added by hand.",
  "合约默认 2 倍；setMultiplierBps 上限是公平赔率 fairMultiplierBps()（2.0214 倍）。部署页默认带 setMultiplierBps(19400)，即 1.94 倍。": "The contract defaults to 2x; setMultiplierBps is capped at the fair odds fairMultiplierBps() (2.0214x). The deploy page sends setMultiplierBps(19400), i.e. 1.94x, by default.",
  "合约信息": "Contract details",
  "黑名单": "denylist",
@@ -710,5 +709,14 @@
  "setMinStake 后才能开放代币；setMaxStake 可设单局上限（0 = 不限）；setActionWindow 调整行动期限（1～600 秒）。开局时庄家锁定押注的 1.5 倍。": "A token can be allowed only after setMinStake; setMaxStake sets a per-round cap (0 = none); setActionWindow sets the action window (1–600 s). At the start the house locks 1.5x the stake.",
  "storage 只添加一个 mapping（占用 __gap），可以从 v1.0.0／v1.0.1 直接升级；升级后未设置上限时行为不变。": "Storage only adds one mapping (taken from __gap), so v1.0.0 / v1.0.1 upgrade directly; without a cap set, behaviour is unchanged after the upgrade.",
  "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级；升级后两个开关默认关闭，行为不变。": "Storage only uses two __gap slots, so the previous version upgrades directly; both switches start off, so behaviour is unchanged after the upgrade.",
- "v1.0.0 的 router 可直接升级（storage 只在空位加字段）。": "v1.0.0 routers upgrade directly (storage only adds fields in free slots)."
+ "v1.0.0 的 router 可直接升级（storage 只在空位加字段）。": "v1.0.0 routers upgrade directly (storage only adds fields in free slots).",
+ "这一版合约不能查询开放过的代币，这里列出原生币、部署时设置的代币、链上 TokenAllowed 事件找到的代币，以及你手动加入的代币。升级到新版后由合约直接列出。": "This contract version cannot list the tokens it has allowed, so this shows the native coin, the tokens set at deployment, the tokens found in on-chain TokenAllowed events and the tokens you added by hand. After upgrading to the new version the contract lists them itself.",
+ "这里列出合约记录的代币（所有开放过的代币，停止开放后仍保留），以及原生币、部署时设置的代币、TokenAllowed 事件找到的代币与你手动加入的代币。": "This shows the tokens recorded by the contract (every token ever allowed, kept after it is disallowed), plus the native coin, the tokens set at deployment, the tokens found in TokenAllowed events and the tokens you added by hand.",
+ "个代币是升级前开放的，还不在合约的代币清单里。按「补登」写入清单，开放状态与设置都不变。": " tokens were allowed before the upgrade and are not in the contract's token list yet. Press “Relist” to add them; their status and settings stay the same.",
+ "升级前开放的代币，合约的代币清单里还没有": "Allowed before the upgrade; not in the contract's token list yet",
+ "未登记": "Not listed",
+ "补登": "Relist",
+ "添加链上代币清单（SPEC D19）：tokenList() 返回所有曾经开放过的代币（setTokenAllowed(token, true)），依第一次开放的顺序、不重复；停止开放的代币仍留在清单里，方便查看与提出剩余资金，是否开放仍以 isTokenAllowed(token) 为准。": "Adds an on-chain token list (SPEC D19): tokenList() returns every token ever allowed (setTokenAllowed(token, true)), once each, in the order first allowed. Disallowed tokens stay listed so their remaining funds can be found and withdrawn; isTokenAllowed(token) still tells whether a token is open.",
+ "管理页改用 tokenList() 列出代币，不再依赖查询 TokenAllowed 事件（部分 RPC 限制事件查询的区块范围）。": "The admin page lists tokens from tokenList() instead of relying on TokenAllowed event queries (some RPCs limit the block range of event queries).",
+ "storage 只用掉 __gap 的两个 slot，可以从上一版直接升级。升级前开放的代币不在清单里：对已开放的代币再调用一次 setTokenAllowed(token, true) 即补登，设置不变（管理页有「补登」按钮）。": "Storage only takes two __gap slots, so the previous version upgrades directly. Tokens allowed before the upgrade are not in the list: calling setTokenAllowed(token, true) again on an allowed token relists it without changing any setting (the admin page has a “Relist” button)."
 }

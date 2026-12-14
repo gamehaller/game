@@ -6,6 +6,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {GameProxyStorage, GAME_PROXY_STORAGE_SLOT} from "../GameProxyStorage.sol";
 import {IGameVersion} from "../IGameVersion.sol";
 import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
+import {TokenList, TokenListV2} from "../TokenListV2.sol";
 import {
     BlackjackStorageV2, BlackjackStorageV2Lib, BjRound, BjStatus, BjPending, BjOutcome
 } from "./BlackjackStorageV2.sol";
@@ -24,7 +25,7 @@ import {
 // No free option: once the pending hash expires, or the player sits past the deadline
 // with a decision to make, the round settles as a loss of the stake (all a hand can lose).
 // Fairness assumes the block producer does not play (it can grind block hashes, SPEC §2.3).
-contract BlackjackV2Impl is IGameVersion, PlayerAccessV2 {
+contract BlackjackV2Impl is IGameVersion, PlayerAccessV2, TokenListV2 {
     using SafeERC20 for IERC20;
 
     // version()'s game id. Kept here rather than in IGameVersion's GameIds so adding this
@@ -33,7 +34,7 @@ contract BlackjackV2Impl is IGameVersion, PlayerAccessV2 {
 
     // This impl's release (SPEC §5.3).
     uint16 internal constant VERSION_MAJOR = 1;
-    uint16 internal constant VERSION_MINOR = 1;
+    uint16 internal constant VERSION_MINOR = 2;
     uint16 internal constant VERSION_PATCH = 0;
 
     // The pending hash is readable for 256 blocks without EIP-2935 (12.8 min on a 3 s
@@ -167,6 +168,10 @@ contract BlackjackV2Impl is IGameVersion, PlayerAccessV2 {
 
     function _access() internal view override returns (PlayerAccess storage) {
         return BlackjackStorageV2Lib.get().access;
+    }
+
+    function _tokenListStorage() internal view override returns (TokenList storage) {
+        return BlackjackStorageV2Lib.get().tokenList;
     }
 
     function _checkOwner() internal view override onlyOwner {}
@@ -682,6 +687,7 @@ contract BlackjackV2Impl is IGameVersion, PlayerAccessV2 {
         BlackjackStorageV2 storage s = BlackjackStorageV2Lib.get();
         if (allowed && s.minStakes[token] == 0) revert MinStakeNotSet(token);
         s.allowedTokens[token] = allowed;
+        if (allowed) _listToken(token);
         emit TokenAllowed(token, allowed);
     }
 

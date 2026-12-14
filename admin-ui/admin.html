@@ -78,7 +78,7 @@
             <input type="text" class="mono grow" id="tokenInput" placeholder="加入 ERC20 代币地址 0x…" />
             <button class="ghost" id="tokenAddBtn">加入代币</button>
           </div>
-          <p class="hint" style="margin:8px 0 0">合约没有「允许清单」的查询函数，这里列出原生币、部署时设置的代币、链上 TokenAllowed 事件找到的代币，以及你手动加入的代币。</p>
+          <p class="hint" style="margin:8px 0 0" id="tokenHint"></p>
         </section>
         <section class="card hidden" data-pane="data"><div id="dataPane"></div></section>
         <section class="card hidden" data-pane="params"><div id="params"></div></section>
@@ -729,6 +729,10 @@ async function loadTokens() {
   const reg = G.lsGet(`gameops_routers:${st.w.chainId}`, []).find((r) => r.router.toLowerCase() === st.router.toLowerCase());
   for (const a of reg?.tokens || []) set.set(ethers.getAddress(a), true);
   for (const a of G.lsGet(extraTokensKey(), [])) set.set(ethers.getAddress(a), true);
+  // On-chain list (SPEC D19); null on impls before it. Tokens allowed before the upgrade are
+  // only found through TokenAllowed events (or the local records) until they are relisted.
+  st.chainTokens = await gameContract().tokenList().then((l) => new Set(l.map((a) => ethers.getAddress(a))), () => null);
+  for (const a of st.chainTokens || []) set.set(a, true);
   if (!st.logTokens) {
     st.logTokens = [];
     try {
@@ -742,6 +746,8 @@ async function loadTokens() {
   st.tokens = await Promise.all([...set.keys()].map(async (a) => {
     const info = await G.tokenInfo(st.w.provider, st.w.chainId, a).catch(() => ({ address: a, symbol: "?", decimals: 18 }));
     const t = { info, allowed: await g.isTokenAllowed(a), avail: await g.availableLiquidity(a) };
+    // Open but missing from the on-chain list: allowed before the upgrade to D19.
+    t.unlisted = st.chainTokens != null && t.allowed && !st.chainTokens.has(a);
     // cap: null on battle impls before v1.0.2 (no maxStakeCap).
     if (st.game.type === "fruit") [t.minStake, t.cap, t.symbolCap] = await Promise.all([g.minStake(a), g.maxStakeCap(a), g.maxSymbolStake(a)]);
     else if (hasStake()) [t.minStake, t.maxStake, t.cap] = await Promise.all([g.minStake(a), g.maxStake(a), g.maxStakeCap(a).catch(() => null)]);
@@ -757,6 +763,11 @@ const hasStake = () => st.game.type !== "draw";
 
 function renderTokens() {
   const stake = hasStake(), fruit = st.game.type === "fruit";
+  const unlisted = st.tokens.filter((t) => t.unlisted).length;
+  $("tokenHint").innerHTML = st.chainTokens == null
+    ? "这一版合约不能查询开放过的代币，这里列出原生币、部署时设置的代币、链上 TokenAllowed 事件找到的代币，以及你手动加入的代币。升级到新版后由合约直接列出。"
+    : "这里列出合约记录的代币（所有开放过的代币，停止开放后仍保留），以及原生币、部署时设置的代币、TokenAllowed 事件找到的代币与你手动加入的代币。"
+      + (unlisted ? `<br><span class="warn">${unlisted} 个代币是升级前开放的，还不在合约的代币清单里。按「补登」写入清单，开放状态与设置都不变。</span>` : "");
   const f = (v, t) => G.fmt(v, t.info);
   const u = (v, t) => { const s = ethers.formatUnits(v, t.info.decimals); return s.endsWith(".0") ? s.slice(0, -2) : s; };
   $("tokenList").innerHTML = st.tokens.map((t, i) => {
@@ -779,6 +790,7 @@ function renderTokens() {
     return `<div class="tok" data-i="${i}">
     <div class="head"><span class="tokname"><b>${esc(t.info.symbol)}</b> <span class="hint mono">${t.info.native ? "原生币" : esc(t.info.address)}</span></span>
       <span class="row" style="gap:8px">${t.allowed ? `<span class="pill st ok">开放下注</span>` : `<span class="pill st">未开放</span>`}
+      ${t.unlisted ? `<span class="pill st warn" title="升级前开放的代币，合约的代币清单里还没有">未登记</span><button class="ghost" data-a="relist">补登</button>` : ""}
       <button class="ghost" data-a="toggle">${t.allowed ? "停止开放" : "开放下注"}</button></span></div>
     <div class="stats">${stats.join("")}</div>${lowWarn}
     <div class="tokgrid">
@@ -804,6 +816,9 @@ $("tokenList").onclick = async (e) => {
         if (!t.allowed && hasStake() && t.minStake === 0n) return toast("请先设置最低押注，再开放这个代币。", true);
         if (!t.allowed && st.game.type === "fruit" && t.symbolCap === 0n) return toast("请先设置单一图案上限，再开放这个代币。", true);
         return act(t.allowed ? `停止开放 ${sym}` : `开放 ${sym}`, () => g.setTokenAllowed(t.info.address, !t.allowed));
+      case "relist":
+        // Allowing an already allowed token again only adds it to tokenList() (SPEC D19).
+        return act(`补登 ${sym}`, () => g.setTokenAllowed(t.info.address, true));
       case "minStake": {
         const v = G.parseAmount(val("minStake"), t.info.decimals, "最低押注");
         if (v === 0n) return toast("最低押注必须大于 0。", true);

@@ -2,6 +2,7 @@
 pragma solidity ^0.8.20;
 
 import {PlayerAccess} from "../PlayerAccessV2.sol";
+import {TokenList} from "../TokenListV2.sol";
 
 // Storage of the daemon-less fruit machine (contract/src/SPEC.md §4C).
 bytes32 constant FRUIT_MACHINE_STORAGE_V2 = keccak256("game.fruit-machine.storage.v2");
@@ -97,7 +98,9 @@ struct FruitMachineStorageV2 {
     uint256 oddsId;
     // v1.3.0: player access lists (SPEC D17), two slots taken from __gap.
     PlayerAccess access;
-    uint256[35] __gap;
+    // v1.4.0: on-chain token list (SPEC D19), two slots taken from __gap.
+    TokenList tokenList;
+    uint256[33] __gap;
 }
 
 library FruitMachineStorageV2Lib {

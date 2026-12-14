@@ -7,6 +7,7 @@ import {GameProxyStorage, GAME_PROXY_STORAGE_SLOT} from "../GameProxyStorage.sol
 import {IGameVersion} from "../IGameVersion.sol";
 import {NiuniuStorageV2, NiuniuStorageV2Lib, NnRound, NnStatus, NnOutcome} from "./NiuniuStorageV2.sol";
 import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
+import {TokenList, TokenListV2} from "../TokenListV2.sol";
 
 // Daemon-less niuniu (斗牛) against the house (contract/src/SPEC.md §4B), deployed behind a
 // GameRouterV2. Rules of the prototype: one fresh 52-card deck per round, five cards
@@ -23,7 +24,7 @@ import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
 // expires the round settles as a Forfeit of the deposit: anything lighter would let a
 // player who sees a big loss coming leave the round unsettled.
 // Fairness assumes the block producer does not play (it can grind block hashes, SPEC §2.3).
-contract NiuniuV2Impl is IGameVersion, PlayerAccessV2 {
+contract NiuniuV2Impl is IGameVersion, PlayerAccessV2, TokenListV2 {
     using SafeERC20 for IERC20;
 
     // version()'s game id. Kept here rather than in IGameVersion's GameIds so adding this
@@ -32,7 +33,7 @@ contract NiuniuV2Impl is IGameVersion, PlayerAccessV2 {
 
     // This impl's release (SPEC §5.3).
     uint16 internal constant VERSION_MAJOR = 1;
-    uint16 internal constant VERSION_MINOR = 1;
+    uint16 internal constant VERSION_MINOR = 2;
     uint16 internal constant VERSION_PATCH = 0;
 
     // Bull-bull's multiplier, the most a hand can win or lose in base bets.
@@ -159,6 +160,10 @@ contract NiuniuV2Impl is IGameVersion, PlayerAccessV2 {
 
     function _access() internal view override returns (PlayerAccess storage) {
         return NiuniuStorageV2Lib.get().access;
+    }
+
+    function _tokenListStorage() internal view override returns (TokenList storage) {
+        return NiuniuStorageV2Lib.get().tokenList;
     }
 
     function _checkOwner() internal view override onlyOwner {}
@@ -586,6 +591,7 @@ contract NiuniuV2Impl is IGameVersion, PlayerAccessV2 {
         NiuniuStorageV2 storage s = NiuniuStorageV2Lib.get();
         if (allowed && s.minStakes[token] == 0) revert MinStakeNotSet(token);
         s.allowedTokens[token] = allowed;
+        if (allowed) _listToken(token);
         emit TokenAllowed(token, allowed);
     }
 

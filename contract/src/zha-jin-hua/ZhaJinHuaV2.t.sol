@@ -352,7 +352,7 @@ contract ZhaJinHuaV2Test is Test {
     function test_Version() public view {
         (bytes32 g, uint16 ma, uint16 mi, uint16 pa) = game.version();
         assertEq(g, keccak256("game.zha-jin-hua"));
-        assertEq(abi.encode(ma, mi, pa), abi.encode(uint16(1), uint16(1), uint16(0)));
+        assertEq(abi.encode(ma, mi, pa), abi.encode(uint16(1), uint16(2), uint16(0)));
     }
 
     // FAIR_MULTIPLIER_BPS = floor(10000 / P(win)) from the exact count over every pair of

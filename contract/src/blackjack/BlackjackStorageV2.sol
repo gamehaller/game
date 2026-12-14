@@ -2,6 +2,7 @@
 pragma solidity ^0.8.20;
 
 import {PlayerAccess} from "../PlayerAccessV2.sol";
+import {TokenList} from "../TokenListV2.sol";
 
 // Storage of the daemon-less blackjack (contract/src/SPEC.md §4A).
 bytes32 constant BLACKJACK_STORAGE_V2 = keccak256("game.blackjack.storage.v2");
@@ -74,7 +75,9 @@ struct BlackjackStorageV2 {
     uint256 settleCursor;
     // v1.1.0: player access lists (SPEC D17), two slots taken from __gap.
     PlayerAccess access;
-    uint256[38] __gap;
+    // v1.2.0: on-chain token list (SPEC D19), two slots taken from __gap.
+    TokenList tokenList;
+    uint256[36] __gap;
 }
 
 library BlackjackStorageV2Lib {

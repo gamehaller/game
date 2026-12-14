@@ -6,6 +6,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {GameProxyStorage, GAME_PROXY_STORAGE_SLOT} from "../GameProxyStorage.sol";
 import {IGameVersion} from "../IGameVersion.sol";
 import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
+import {TokenList, TokenListV2} from "../TokenListV2.sol";
 import {
     FruitMachineStorageV2,
     FruitMachineStorageV2Lib,
@@ -35,7 +36,7 @@ import {
 // no table may give any symbol a long-run return above MAX_RTP_PPM.
 //
 // Board: 24 cells clockwise from the top-left corner; cells 9 and 21 are LUCK.
-contract FruitMachineV2Impl is IGameVersion, PlayerAccessV2 {
+contract FruitMachineV2Impl is IGameVersion, PlayerAccessV2, TokenListV2 {
     using SafeERC20 for IERC20;
 
     // version()'s game id. Kept here rather than in IGameVersion's GameIds so adding this
@@ -43,7 +44,7 @@ contract FruitMachineV2Impl is IGameVersion, PlayerAccessV2 {
     bytes32 public constant GAME_ID = keccak256("game.fruit-machine");
 
     uint16 internal constant VERSION_MAJOR = 1;
-    uint16 internal constant VERSION_MINOR = 3;
+    uint16 internal constant VERSION_MINOR = 4;
     uint16 internal constant VERSION_PATCH = 0;
 
     // Pending spins spin() settles first, and the spin ids it looks at.
@@ -232,6 +233,10 @@ contract FruitMachineV2Impl is IGameVersion, PlayerAccessV2 {
 
     function _access() internal view override returns (PlayerAccess storage) {
         return FruitMachineStorageV2Lib.get().access;
+    }
+
+    function _tokenListStorage() internal view override returns (TokenList storage) {
+        return FruitMachineStorageV2Lib.get().tokenList;
     }
 
     function _checkOwner() internal view override onlyOwner {}
@@ -986,6 +991,7 @@ contract FruitMachineV2Impl is IGameVersion, PlayerAccessV2 {
         if (allowed && s.minStakes[token] == 0) revert MinStakeNotSet(token);
         if (allowed && s.maxSymbolStakes[token] == 0) revert MaxSymbolStakeNotSet(token);
         s.allowedTokens[token] = allowed;
+        if (allowed) _listToken(token);
         emit TokenAllowed(token, allowed);
     }
 

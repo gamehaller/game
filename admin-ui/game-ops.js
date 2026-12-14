@@ -66,6 +66,8 @@
     "function fundHouse(address token, uint256 amount) payable",
     "function withdrawHouse(address token, uint256 amount, address to)",
     "function roundCount() view returns (uint256)",
+    // SPEC D19 (every V2 impl from v1.2.0, the fruit machine v1.4.0); reverts on older impls.
+    "function tokenList() view returns (address[])",
     "event TokenAllowed(address indexed token, bool allowed)",
   ];
   // Player access lists (SPEC D17, every V2 impl from v1.1.0, the fruit machine v1.3.0);

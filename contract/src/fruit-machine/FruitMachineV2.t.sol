@@ -281,7 +281,7 @@ contract FruitMachineV2Test is Test {
     function test_Version() public view {
         (bytes32 g, uint16 major, uint16 minor, uint16 patch) = game.version();
         assertEq(g, keccak256("game.fruit-machine"));
-        assertEq(abi.encode(major, minor, patch), abi.encode(uint16(1), uint16(3), uint16(0)));
+        assertEq(abi.encode(major, minor, patch), abi.encode(uint16(1), uint16(4), uint16(0)));
     }
 
     // The page's board (export A.fruit.cells), clockwise from the top-left corner.
