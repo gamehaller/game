@@ -33,8 +33,9 @@
     56: { name: "BNB Smart Chain", symbol: "BNB", rpc: "" },
     31337: { name: "Anvil", symbol: "ETH", rpc: "" },
   };
-  // Factories this page trusts without asking (their code equals the bundled GameFactory;
-  // any other address is still verified byte for byte before use, verifyFactory). Since the
+  // Factories this page trusts without asking (their code equals the bundled GameFactory
+  // apart from the metadata tail; any other address is still verified the same way before
+  // use, verifyFactory). Since the
   // factory takes the impl as a deploy() argument it no longer depends on game versions:
   // one per chain. Add yours: { <chain id>: "0x…" }.
   const KNOWN_FACTORIES = {};
@@ -287,10 +288,18 @@
     return { name, empty: false };
   }
 
-  // A factory is trusted only if its runtime equals the bundled GameFactory (copying over any
-  // immutable slots, none today): then deploy() is exactly the audited code path. It checks
-  // only the impl's game, so which impl to deploy behind a router is the page's job (findImpl:
-  // bundled code only).
+  // Runtime code without its CBOR metadata tail (the last 2 bytes are its length). The tail
+  // only hashes the sources (any imported file changing changes it) and never runs.
+  function withoutMetadata(code) {
+    if (code.length < 2) return code;
+    const tail = code[code.length - 2] * 256 + code[code.length - 1] + 2;
+    return tail <= code.length ? code.subarray(0, code.length - tail) : code;
+  }
+
+  // A factory is trusted only if its runtime equals the bundled GameFactory apart from the
+  // metadata tail (copying over any immutable slots, none today): then deploy() is exactly the
+  // audited code path. It checks only the impl's game, so which impl to deploy behind a router
+  // is the page's job (findImpl: bundled code only).
   async function verifyFactory(provider, address) {
     if (!ethers.isAddress(address)) return { ok: false, reason: "地址格式不正确" };
     const bc = await loadBytecode();
@@ -301,7 +310,7 @@
     if (code.length !== ref.length) return { ok: false, reason: "合约 code 和本页内附的 GameFactory 不同（长度不符）" };
     const spliced = new Uint8Array(ref);
     for (const [start, len] of want.immutables || []) spliced.set(code.subarray(start, start + len), start);
-    if (ethers.hexlify(spliced) !== ethers.hexlify(code)) return { ok: false, reason: "合约 code 和本页内附的 GameFactory 不同" };
+    if (ethers.hexlify(withoutMetadata(spliced)) !== ethers.hexlify(withoutMetadata(code))) return { ok: false, reason: "合约 code 和本页内附的 GameFactory 不同" };
     return { ok: true, builtAt: bc.builtAt };
   }
 
@@ -391,8 +400,8 @@
   async function routerChecksUpgrades(provider, router) {
     const code = ethers.getBytes(await provider.getCode(router));
     if (code.length < 2) return false;
-    const tail = code[code.length - 2] * 256 + code[code.length - 1] + 2;
-    return tail <= code.length && ethers.keccak256(code.subarray(0, code.length - tail)) === (await loadBytecode()).routerCodeHash;
+    const body = withoutMetadata(code);
+    return body.length < code.length && ethers.keccak256(body) === (await loadBytecode()).routerCodeHash;
   }
 
   // Game kind of a router: by its impl's code hash (exact version), else by probing
