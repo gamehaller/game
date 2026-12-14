@@ -8,7 +8,7 @@
   --blue: #2f4fd1; --red: #e8463c; --red-deep: #b8302a; --cream: #f6e4bb; --mint: #5fe0a6;
   --gold: #ffc21a; --gold-press: #f2ae00; --gold-edge: #a87300; --on-gold: #1c1300; --teal: #5fe0a6;
   --ok: #5fe0a6; --err: #ff7a70; --warn: #ffc21a;
-  --radius: 16px; --maxw: 780px;
+  --radius: 16px; --maxw: 1180px; /* one width for all three pages (admin needs it for its two columns) */
   --shadow: 4px 5px 0 var(--ink);
 }
 * { box-sizing: border-box; }
@@ -177,7 +177,6 @@ button.gcard.on { border-color: var(--gold); background: linear-gradient(160deg,
 .byaddr { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 6px; }
 
 /* ---------- admin: settings-style shell (sidebar + content; iOS-style on phones) ---------- */
-.wrap.wide { max-width: 1180px; }
 .shell { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 18px; align-items: start; }
 .side {
   position: sticky; top: 14px; display: flex; flex-direction: column; gap: 12px; padding: 12px; border-radius: var(--radius);
