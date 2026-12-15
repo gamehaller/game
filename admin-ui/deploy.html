@@ -41,12 +41,11 @@
         <tr><td>游戏合约</td><td id="implInfo" class="hint">读取中…</td></tr>
       </table>
       <div id="factoryActions" class="hidden" style="margin-top:10px">
-        <div class="banner warn" id="factoryWarn"></div>
+        <p class="hint" id="factoryWarn" style="margin:0 0 8px"></p>
         <div class="row">
           <input type="text" class="mono grow" id="factoryInput" placeholder="已部署的 GameFactory 地址 0x…" />
           <button class="ghost" id="factoryCheckBtn">验证并使用</button>
         </div>
-        <p class="hint" style="margin:8px 0 0">没有的话，部署时会先在这条链上部署 GameFactory（1 笔交易，每条链只需要一次，之后任何人都能用）；用到的游戏合约链上还没有时也会先部署（每款 1 笔，同一版之后可以重用）。</p>
       </div>
     </section>
 
@@ -151,7 +150,7 @@ async function connect() {
   const chain = G.CHAINS[st.w.chainId];
   $("netPill").textContent = chain ? chain.name : "chain " + st.w.chainId; $("netPill").classList.remove("hidden");
   $("needWallet").classList.add("hidden"); $("main").classList.remove("hidden");
-  $("chainInfo").textContent = `${chain ? chain.name + "，" : ""}chain id ${st.w.chainId}，原生币 ${G.nativeSymbol(st.w.chainId)}`;
+  $("chainInfo").textContent = chain ? `${chain.name}，chain id ${st.w.chainId}，原生币 ${chain.symbol}` : `chain id ${st.w.chainId}`;
   $("rpcInput").value = G.lsGet(`gameops_rpc:${st.w.chainId}`, "") || chain?.rpc || "";
   st.impls = {};
   st.tokens = [{ address: NATIVE, info: await G.tokenInfo(st.w.provider, st.w.chainId, NATIVE), enabled: true }];
@@ -200,8 +199,8 @@ async function findFactory() {
     $("factoryInfo").innerHTML = `<span class="err">读取 GameFactory 失败：${esc(readErr)}</span><div class="hint">可能是节点暂时出错，请重新整理页面再试。</div>`;
     return;
   }
-  $("factoryInfo").innerHTML = `<span class="warn">这条链上还没有可用的 GameFactory</span>`;
-  $("factoryWarn").textContent = "找不到经过验证的 GameFactory。可以输入既有的 factory 地址，或直接部署（会先部署 factory）。";
+  $("factoryInfo").innerHTML = `<span class="hint">第一次在这条链上使用，部署时会一并建立</span>`;
+  $("factoryWarn").textContent = "第一次部署会多一笔交易建立 GameFactory（每条链只要一次，之后任何人都能共用）。这条链上已经有 GameFactory 的话，也可以填它的地址。";
   $("factoryActions").classList.remove("hidden");
 }
 
@@ -223,7 +222,7 @@ async function findImpls() {
   const found = G.OFFERED.filter((g) => st.impls[g.key]);
   $("implInfo").innerHTML = found.length
     ? `已部署 ${found.length} 款：${found.map((g) => esc(g.name)).join("、")}${found.length < G.OFFERED.length ? `。其余部署时会先部署（每款 1 笔交易）。` : "。"}`
-    : `都还没有部署：用到的每款游戏会先部署一次（每款 1 笔交易），之后同一版可以重用。`;
+    : `第一次部署：用到的每款游戏合约会先上链一次（每款 1 笔交易），之后同一版可以重用。`;
   renderGames(); renderPlan();
 }
 
