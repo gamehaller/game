@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "pnpm install --frozen-lockfile",
+  "buildCommand": "pnpm build:hall",
+  "outputDirectory": "dist",
+  "headers": [
+    { "source": "/config.json", "headers": [{ "key": "Cache-Control", "value": "no-store" }, { "key": "Access-Control-Allow-Origin", "value": "*" }] }
+  ]
+}

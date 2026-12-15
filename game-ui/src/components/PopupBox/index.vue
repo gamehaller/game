@@ -1,0 +1,86 @@
+<template>
+  <!-- 弹窗根层：遮罩负责阻断背景交互，并处理点击遮罩关闭。 -->
+  <div
+    class="fixed inset-0 flex p-4"
+    :class="ui?.mode === 'bottom' ? 'items-end justify-center' : 'items-center justify-center'"
+    :style="overlayStyle"
+    role="presentation"
+    @click.self="onOverlayClick"
+  >
+    <!-- 弹窗面板：限制最大高度，内容区单独滚动，避免整个页面被撑高。 -->
+    <div
+      class="popup-panel relative z-1 flex max-h-full w-full max-w-550px flex-col overflow-hidden rounded-4 text-white"
+      :class="[
+        ui?.panel?.class,
+        { 'popup-panel--transparent': ui?.panel?.class?.includes('bg-transparent'), 'popup-panel--toast': ui?.panel?.class?.includes('rounded-full') },
+      ]"
+      role="dialog"
+      aria-modal="true"
+      @click.stop
+    >
+      <!-- 标题区：按配置显示标题与统一关闭按钮。 -->
+      <header v-if="ui?.header?.visible !== false" class="popup-panel__header flex shrink-0 items-center px-5 pb-3 pt-5" :class="ui?.closeButton?.visible === false ? 'justify-center' : 'justify-between'">
+        <h2 class="m-0 text-5 font-800 text-#f5e6bc">{{ ui?.header?.title }}</h2>
+        <button
+          v-if="ui?.closeButton?.visible !== false"
+          type="button"
+          class="flex h-8 w-8 items-center justify-center rounded-full border border-solid border-#c69d4f/25 bg-#0c2948/80 p-0 text-5 text-#e0bd72"
+          :aria-label="t('关闭')"
+          @click="emit('close')"
+        >
+          ×
+        </button>
+      </header>
+      <!-- 内容区：业务弹窗通过 slot 注入，长内容只在这里滚动。 -->
+      <div class="min-h-0 flex-1 overflow-y-auto" :class="ui?.content?.class">
+        <slot />
+      </div>
+      <!-- 底部操作区：只有业务提供 footer slot 时才渲染。 -->
+      <footer v-if="$slots.footer" class="shrink-0 px-5 pb-5 pt-3">
+        <slot name="footer" />
+      </footer>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
+import type { PopupUiOptions } from '@/pop_components';
+
+const props = defineProps<{ ui?: PopupUiOptions }>();
+const emit = defineEmits<{ close: [] }>();
+const { t } = useI18n();
+
+/** 弹窗遮罩样式：普通业务弹窗阻断背景，轻量 toast 由调用方传透明遮罩。 */
+const overlayStyle = computed(() => ({
+  zIndex: 2147483000,
+  background: props.ui?.overlay?.class?.includes('transparent') ? 'transparent' : 'rgba(8, 13, 22, 0.68)',
+  pointerEvents: props.ui?.overlay?.class?.includes('pointer-events-none') ? ('none' as const) : ('auto' as const),
+}));
+
+/** 仅点击遮罩本身时关闭，内容区交互交给业务组件。 */
+function onOverlayClick() {
+  if (props.ui?.overlay?.closeOnClick !== false) emit('close');
+}
+</script>
+
+<style>
+/* 【补充说明】popup service 把固定层挂在 .niu-app（z-10）内；子层无法突破 stacking context，须抬高容器。
+   保留本地 PopupBox 的原因见 MIGRATION_NOTES.md。 */
+.niu-app > .show_popup_box { z-index: 2147483000 !important; }
+.popup-panel:not(.popup-panel--transparent) {
+  border: 1px solid rgb(198 157 79 / 42%);
+  background: linear-gradient(155deg, #102b4b 0%, #071a31 70%, #061326 100%);
+  color: #f8f0de;
+  box-shadow: 0 20px 60px rgb(0 0 0 / 42%), inset 0 1px rgb(255 255 255 / 4%);
+}
+.popup-panel:not(.popup-panel--transparent) > .popup-panel__header {
+  border-bottom: 1px solid rgb(198 157 79 / 18%);
+}
+.popup-panel.popup-panel--toast {
+  border-radius: 999px;
+  background: linear-gradient(110deg, #102b4b, #071a31);
+}
+.popup-panel.popup-panel--transparent { border: 0; background: transparent; box-shadow: none; }
+</style>

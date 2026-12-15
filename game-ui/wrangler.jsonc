@@ -1,0 +1,15 @@
+// Cloudflare Workers（含静态资源）部署设定；「Deploy to Cloudflare」按钮与 `npx wrangler deploy` 共用。
+// GAME_CONFIG 不写在这里的 vars：写了会在每次重新部署时盖掉后台填的值。
+// 它列在 .dev.vars.example，部署按钮会要求以 secret 填入；secret 不会被部署清掉。
+{
+  "name": "game-hall",
+  "main": "deploy/cloudflare-worker.mjs",
+  "compatibility_date": "2025-09-01",
+  "keep_vars": true,
+  "build": { "command": "pnpm build:hall" },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/config.json"]
+  }
+}

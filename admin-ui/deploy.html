@@ -99,7 +99,7 @@
       <div id="results"></div>
       <div class="banner info">下面的设定只有这一次部署的游戏。分批部署的话，到<a href="config.html">游戏页设定</a>把之前部署的和这次的合并成一份。</div>
       <h3 class="sub">自架游戏页（Vercel、Cloudflare Pages 或任何静态主机）</h3>
-      <p class="hint" style="margin:0 0 8px">上传整个 <code>contract/src/dapp</code> 目录，并把下面内容存成网站根目录的 <code>config.json</code>（<code>v2/</code> 的上一层）。游戏页就会自动找到这些合约。</p>
+      <p class="hint" style="margin:0 0 8px">构建仓库里的 <code>game-ui/</code>（见它的 README），并把下面内容存成网站根目录的 <code>config.json</code>。游戏页就会自动找到这些合约。</p>
       <textarea id="configOut" readonly></textarea>
       <div class="row" style="margin-top:8px"><button class="ghost" id="copyConfig">拷贝 config.json</button></div>
       <h3 class="sub">一键部署游戏页（Vercel、Cloudflare）</h3>

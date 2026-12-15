@@ -1,0 +1,14 @@
+node_modules
+dist
+*.log
+*.local
+.DS_Store
+.idea
+.vscode/*
+
+# 本机开发用的 config.json（pnpm dev 从 public/ 读取）
+public/config.json
+
+# Cloudflare 本机开发
+.dev.vars
+.wrangler/

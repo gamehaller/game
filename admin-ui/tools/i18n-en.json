@@ -784,5 +784,8 @@
  "存成": "Save as",
  "，放在网站根目录，也就是": " in the site root, the folder that holds",
  "所在的那一层。": ".",
- "暂不开放，不会放进设定。": " is not offered for now and will not be included."
+ "暂不开放，不会放进设定。": " is not offered for now and will not be included.",
+ "构建仓库里的": "Build the repository's",
+ "（见它的 README），并把下面内容存成网站根目录的": " (see its README) and save the content below at the site root as",
+ "。游戏页就会自动找到这些合约。": ". The game pages then find these contracts automatically."
 }

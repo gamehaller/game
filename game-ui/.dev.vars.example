@@ -1,0 +1,2 @@
+# 部署页产生的整份 config.json（单行 JSON）。也可以改用 GAME_CHAIN_ID、GAME_RPC_URL、GAME_ROUTER_V2_<游戏> 等分项。
+GAME_CONFIG=
