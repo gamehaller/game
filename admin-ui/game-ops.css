@@ -33,6 +33,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .langbar button { padding: 4px 10px; font-size: 12px; font-weight: 800; border-radius: 999px; border-width: 2px; box-shadow: 0 2px 0 var(--ink); background: var(--panel2); color: var(--cream); }
 .langbar button:hover:not(:disabled) { background: var(--blue); }
 .langbar button[aria-pressed=true], .langbar button[aria-pressed=true]:hover:not(:disabled) { background: var(--gold); color: var(--on-gold); }
+.langbar .ghlink {
+  margin-right: 6px; display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; font-size: 12px; font-weight: 800;
+  border-radius: 999px; border: 2px solid var(--ink); box-shadow: 0 2px 0 var(--ink); background: var(--panel2); color: var(--cream); text-decoration: none;
+}
+.langbar .ghlink:hover { background: var(--blue); color: var(--cream); }
 
 /* ---------- arcade banner header (header-bg.webp: yellow, checkered floor, mascot cabinets on the right) ---------- */
 header.top {
