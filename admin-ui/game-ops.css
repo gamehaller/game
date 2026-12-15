@@ -328,3 +328,20 @@ table.grid tbody tr:hover td { background: rgba(247,233,200,.04); }
 .tokchip input { accent-color: var(--gold); }
 button.xbtn { background: transparent; border: 0; box-shadow: none; color: var(--muted); padding: 0 2px; font-size: 13px; }
 button.xbtn:hover:not(:disabled) { background: transparent; color: var(--err); }
+
+/* 1 部署合约 → 2 前端部署 → 3 管理后台, the same three steps as ops.html; the current page lit. */
+.flowbar { display: flex; align-items: center; gap: 8px; margin: 14px 0 16px; }
+.flowbar a {
+  flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 12px;
+  border: 2px solid var(--ink); background: var(--panel2); color: var(--muted); font-weight: 800; font-size: 14px;
+  text-decoration: none; box-shadow: 0 3px 0 var(--ink); white-space: nowrap;
+}
+.flowbar a:hover { color: var(--cream); }
+.flowbar a .n {
+  flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 900;
+  border: 2px solid var(--ink); background: var(--panel); color: var(--cream);
+}
+.flowbar a.on { background: var(--gold); color: var(--on-gold); }
+.flowbar a.on .n { background: var(--on-gold); color: var(--gold); }
+.flowbar .arr { flex: none; color: var(--gold); font-weight: 900; }
+@media (max-width: 560px) { .flowbar { gap: 6px; align-items: stretch; } .flowbar .arr { display: none; } .flowbar a { padding: 6px 8px; font-size: 12px; gap: 5px; white-space: normal; line-height: 1.25; } .flowbar a .n { width: 20px; height: 20px; font-size: 11px; } }
