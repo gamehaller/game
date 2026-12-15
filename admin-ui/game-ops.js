@@ -28,13 +28,43 @@
   const DRAW_LIMITS = { maxRoundDuration: 86400, maxBetCutoff: 60 };
   const BLACKJACK_LIMITS = { maxActionWindow: 600 };
 
-  // Public RPCs are only defaults for the generated config.json (the shadow wallet sends
-  // through it); the pages themselves talk to the chain through the wallet.
+  // rpc: default for the generated config.json (the game wallet sends through it); the pages
+  // themselves talk to the chain through the wallet. rpcs: well-known free public RPCs offered as
+  // one-click choices for that field (checked 2026-12-15: answer eth_chainId and allow any origin).
+  // Arbitrum is left out on purpose: its block.number is the L1 block, the draw games need L2 blocks.
   const CHAINS = {
-    1: { name: "Ethereum", symbol: "ETH", rpc: "", explorer: "https://etherscan.io" },
-    56: { name: "BNB Smart Chain", symbol: "BNB", rpc: "", explorer: "https://bscscan.com" },
+    1: { name: "Ethereum", symbol: "ETH", rpc: "", explorer: "https://etherscan.io",
+      rpcs: ["https://ethereum-rpc.publicnode.com", "https://1rpc.io/eth", "https://eth.drpc.org"] },
+    56: { name: "BNB Smart Chain", symbol: "BNB", rpc: "", explorer: "https://bscscan.com",
+      rpcs: ["https://bsc-dataseed.bnbchain.org", "https://bsc-rpc.publicnode.com", "https://1rpc.io/bnb"] },
+    137: { name: "Polygon", symbol: "POL", rpc: "", explorer: "https://polygonscan.com",
+      rpcs: ["https://polygon-bor-rpc.publicnode.com", "https://polygon.drpc.org"] },
+    8453: { name: "Base", symbol: "ETH", rpc: "", explorer: "https://basescan.org",
+      rpcs: ["https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://base.drpc.org"] },
+    10: { name: "OP Mainnet", symbol: "ETH", rpc: "", explorer: "https://optimistic.etherscan.io",
+      rpcs: ["https://mainnet.optimism.io", "https://optimism-rpc.publicnode.com"] },
+    43114: { name: "Avalanche C-Chain", symbol: "AVAX", rpc: "", explorer: "https://snowtrace.io",
+      rpcs: ["https://api.avax.network/ext/bc/C/rpc", "https://avalanche-c-chain-rpc.publicnode.com"] },
+    11155111: { name: "Sepolia", symbol: "ETH", rpc: "", explorer: "https://sepolia.etherscan.io",
+      rpcs: ["https://ethereum-sepolia-rpc.publicnode.com", "https://sepolia.drpc.org"] },
+    97: { name: "BNB Smart Chain Testnet", symbol: "tBNB", rpc: "", explorer: "https://testnet.bscscan.com",
+      rpcs: ["https://data-seed-prebsc-1-s1.bnbchain.org:8545", "https://bsc-testnet-rpc.publicnode.com"] },
     31337: { name: "Anvil", symbol: "ETH", rpc: "" },
   };
+  // The public-RPC choices under an RPC field: clicking one fills the input (and fires input);
+  // Chainlist lists the rest for any chain id (pick one whose browser access works).
+  function rpcPicks(el, chainId, input) {
+    const c = CHAINS[chainId], list = [...new Set([c?.rpc, ...(c?.rpcs || [])].filter(Boolean))];
+    const more = `<a href="https://chainlist.org/chain/${Number(chainId)}" target="_blank" rel="noopener">在 Chainlist 查这条链的更多 RPC</a>`;
+    el.innerHTML = list.length ? `常用公开 RPC：${list.map((u) => `<button type="button" class="rpcpick mono" data-rpc="${esc(u)}">${esc(u.replace(/^https:\/\//, ""))}</button>`).join("")}${more}`
+      : `这条链没有内建的公开 RPC：${more}，或填节点服务商给的网址。`;
+    el.onclick = (e) => {
+      const b = e.target.closest("[data-rpc]");
+      if (!b) return;
+      input.value = b.dataset.rpc;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+  }
   // Factories this page trusts without asking (their code equals the bundled GameFactory
   // apart from the metadata tail; any other address is still verified the same way before
   // use, verifyFactory). Since the
@@ -546,7 +576,7 @@
   });
 
   window.GameOps = {
-    NATIVE, GAMES, OFFERED, CHAINS, KNOWN_FACTORIES, OLDER_FACTORIES, BATTLE_LIMITS, DRAW_LIMITS, BLACKJACK_LIMITS,
+    NATIVE, GAMES, OFFERED, CHAINS, rpcPicks, KNOWN_FACTORIES, OLDER_FACTORIES, BATTLE_LIMITS, DRAW_LIMITS, BLACKJACK_LIMITS,
     FACTORY_ABI, ROUTER_ABI, COMMON_ABI, ACCESS_ABI, ACCESS_DENYLIST, ACCESS_ALLOWLIST, BATTLE_ABI, DRAW_ABI, BLACKJACK_ABI, FRUIT_ABI, ZJH_ABI, FRUIT_MAX_MULTIPLIER, ABI_BY_TYPE, ODDS_ABI, ERC20_ABI, ERR_IFACE,
     lsGet, lsSet, esc, short, gameByKey, gameByKind, nativeSymbol, errMsg,
     loadBytecode, implNameOf, verifyFactory, findImpl, implKey, detectGame, tokenInfo, fmt, parseAmount,

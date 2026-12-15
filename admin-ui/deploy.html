@@ -74,6 +74,7 @@
       <h2><span class="step">4</span>自架游戏页用的公开 RPC</h2>
       <label class="field">游戏页的游戏钱包经由这个 RPC 送出开奖、领奖交易（浏览器要能跨网域调用）。只用来产生 config.json，不影响部署。
         <input type="text" class="mono" id="rpcInput" placeholder="https://…" />
+        <div id="rpcPicks" class="hint rpcpicks"></div>
       </label>
     </section>
 
@@ -153,6 +154,7 @@ async function connect() {
   $("needWallet").classList.add("hidden"); $("main").classList.remove("hidden");
   $("chainInfo").textContent = chain ? `${chain.name}，chain id ${st.w.chainId}，原生币 ${chain.symbol}` : `chain id ${st.w.chainId}`;
   $("rpcInput").value = G.lsGet(`gameops_rpc:${st.w.chainId}`, "") || chain?.rpc || "";
+  G.rpcPicks($("rpcPicks"), st.w.chainId, $("rpcInput"));
   st.impls = {};
   st.tokens = [{ address: NATIVE, info: await G.tokenInfo(st.w.provider, st.w.chainId, NATIVE), enabled: true }];
   try { st.bc = await G.loadBytecode(); } catch (e) { toast(G.errMsg(e), true); }

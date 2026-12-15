@@ -350,3 +350,8 @@ button.xbtn:hover:not(:disabled) { background: transparent; color: var(--err); }
 .flowbar a.on .n { background: var(--on-gold); color: var(--gold); }
 .flowbar .arr { flex: none; color: var(--gold); font-weight: 900; }
 @media (max-width: 560px) { .flowbar { gap: 6px; align-items: stretch; } .flowbar .arr { display: none; } .flowbar a { padding: 6px 8px; font-size: 12px; gap: 5px; white-space: normal; line-height: 1.25; } .flowbar a .n { width: 20px; height: 20px; font-size: 11px; } }
+
+/* One-click public RPC choices under an RPC field (G.rpcPicks). */
+.rpcpicks { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rpcpicks .rpcpick { padding: 3px 9px; font-size: 12px; font-weight: 600; border-radius: 999px; border-width: 2px; box-shadow: 0 2px 0 var(--ink); background: var(--panel2); color: var(--cream); }
+.rpcpicks .rpcpick:hover:not(:disabled) { background: var(--blue); }

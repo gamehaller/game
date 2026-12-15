@@ -81,6 +81,7 @@
       <h2><span class="step">3</span>RPC 与下注代币</h2>
       <label class="field">公开 RPC：游戏页的游戏钱包经由它送出开奖、领奖交易（浏览器要能跨网域调用）。
         <input type="text" class="mono" id="rpcInput" placeholder="https://…" />
+        <div id="rpcPicks" class="hint rpcpicks"></div>
       </label>
       <div class="hint" style="margin:12px 0 6px">游戏页列出的下注代币（选中的游戏在链上开放的代币）</div>
       <div id="tokens" class="toks hint">读取中…</div>
@@ -168,6 +169,7 @@ async function start() {
   const chain = G.CHAINS[st.w.chainId];
   $("netPill").textContent = chain ? chain.name : "chain " + st.w.chainId; $("netPill").classList.remove("hidden");
   $("needWallet").classList.add("hidden"); $("main").classList.remove("hidden");
+  G.rpcPicks($("rpcPicks"), st.w.chainId, $("rpcInput"));
 
   // Start from this site's config.json (when the game webserver serves these pages), else the
   // last config this browser produced for the chain.
