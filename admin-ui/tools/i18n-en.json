@@ -724,7 +724,6 @@
  "拷贝 GAME_CONFIG": "Copy GAME_CONFIG",
  "在": "Use",
  "游戏页设定": "Game page config",
- "产生 config.json（分批部署的游戏也会合并在一起），再把随附的游戏页面上传到网站。如果你已有自己的游戏大厅，也可以按照对接说明接入这九款游戏。": "to produce config.json (games deployed in several runs are merged into one), then upload the bundled game pages to your site. If you already run your own game lobby, you can also plug in the nine games following the integration guide.",
  "下面的设定只有这一次部署的游戏。分批部署的话，到": "The settings below only include the games of this deployment. If you deploy in several runs, use the",
  "把之前部署的和这次的合并成一份。": "page to merge earlier deployments with this one.",
  "目前设定": "current config",
@@ -787,5 +786,15 @@
  "暂不开放，不会放进设定。": " is not offered for now and will not be included.",
  "构建仓库里的": "Build the repository's",
  "（见它的 README），并把下面内容存成网站根目录的": " (see its README) and save the content below at the site root as",
- "。游戏页就会自动找到这些合约。": ". The game pages then find these contracts automatically."
+ "。游戏页就会自动找到这些合约。": ". The game pages then find these contracts automatically.",
+ "游戏页设定产生的一行 config.json": "The one-line config.json from the game page config",
+ "还没有游戏页？按下面的按钮会先拷贝": "No game page yet? The buttons below copy",
+ "，再打开部署画面；登录后在": "first, then open the deploy screen; after signing in, paste it into the",
+ "栏位贴上即可（Cloudflare 的栏位在 Secret）。": "field (on Cloudflare it is under Secrets).",
+ "部署到 Vercel": "Deploy to Vercel",
+ "部署到 Cloudflare": "Deploy to Cloudflare",
+ "前端部署": "Game page",
+ "产生游戏页设定，一键把游戏页部署到 Vercel 或 Cloudflare。": "Generate the game page config and deploy the game pages to Vercel or Cloudflare in one click.",
+ "部署游戏页 →": "Deploy game pages →",
+ "产生设定（分批部署的游戏也会合并在一起），再一键把游戏页部署到 Vercel 或 Cloudflare。如果你已有自己的游戏大厅，也可以按照对接说明接入这九款游戏。": "to produce the config (games deployed in several runs are merged into one), then deploy the game pages to Vercel or Cloudflare in one click. If you already run your own game lobby, you can also plug in the nine games following the integration guide."
 }

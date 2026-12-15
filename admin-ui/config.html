@@ -80,6 +80,8 @@
         <p class="hint" style="margin:0 0 8px">把这一行填进环境变量 <code>GAME_CONFIG</code>（整段替换旧值）。Vercel 改完要在 Deployments 按 Redeploy 才生效；Cloudflare 存档后会自动发布新版本。</p>
         <textarea id="gameConfigOut" readonly style="min-height:60px"></textarea>
         <div class="row" style="margin-top:8px"><button class="ghost" id="copyGameConfig">拷贝 GAME_CONFIG</button></div>
+        <p class="hint" style="margin:12px 0 8px">还没有游戏页？按下面的按钮会先拷贝 <code>GAME_CONFIG</code>，再打开部署画面；登录后在 <code>GAME_CONFIG</code> 栏位贴上即可（Cloudflare 的栏位在 Secret）。</p>
+        <div class="row"><button class="ghost" id="deployVercel">部署到 Vercel</button><button class="ghost" id="deployCloudflare">部署到 Cloudflare</button></div>
         <h3 class="sub">其他静态主机</h3>
         <p class="hint" style="margin:0 0 8px">存成 <code>config.json</code>，放在网站根目录，也就是 <code>v2/</code> 所在的那一层。</p>
         <textarea id="configOut" readonly></textarea>
@@ -413,6 +415,17 @@ const copy = (id) => navigator.clipboard.writeText($(id).value).then(() => toast
 $("copyConfig").onclick = () => copy("configOut");
 $("copyGameConfig").onclick = () => copy("gameConfigOut");
 $("copyEnv").onclick = () => copy("envOut");
+// One-click deploy of the public game-ui. Copy first: the new tab takes focus and the clipboard
+// API refuses an unfocused page.
+const GAME_UI_REPO = "https://github.com/gamehaller/game";
+const DEPLOY_URL = {
+  deployVercel: "https://vercel.com/new/clone?" + new URLSearchParams({
+    "repository-url": GAME_UI_REPO, "root-directory": "game-ui", "project-name": "game-hall",
+    env: "GAME_CONFIG", envDescription: "游戏页设定产生的一行 config.json", envLink: location.protocol === "https:" ? new URL("config.html", location.href).href : "https://gamehaller.github.io/game/config.html",
+  }),
+  deployCloudflare: "https://deploy.workers.cloudflare.com/?url=" + GAME_UI_REPO + "/tree/main/game-ui",
+};
+for (const id of Object.keys(DEPLOY_URL)) $(id).onclick = () => { copy("gameConfigOut"); window.open(DEPLOY_URL[id], "_blank", "noopener"); };
 
 $("connectBtn").onclick = connect;
 (async () => {
