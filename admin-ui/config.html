@@ -39,7 +39,20 @@
   <nav class="flowbar" aria-label="上线流程"><a href="deploy.html"><span class="n">1</span>部署合约</a><span class="arr" aria-hidden="true">→</span><a href="config.html" class="on" aria-current="step"><span class="n">2</span>前端部署</a><span class="arr" aria-hidden="true">→</span><a href="admin.html"><span class="n">3</span>管理后台</a></nav>
   <p class="lead">游戏页靠 config.json 找到你的合约。这一页把你分几次部署的游戏合并成一份设定，不送交易、不花 gas；之后加了游戏，回来这里重新产生，再替换网站上的设定即可。</p>
 
-  <div id="needWallet" class="banner info">连接部署游戏的钱包，并切到游戏所在的链。</div>
+  <div id="needWallet">
+    <div class="banner info">连接部署游戏的钱包，并切到游戏所在的链。只是读取链上资料，不会送出交易。</div>
+    <section class="card">
+      <h2>不连钱包也可以</h2>
+      <p class="hint" style="margin:0 0 8px">输入部署游戏的钱包地址和那条链的 RPC，用同样的方式从链上查出你部署的游戏。</p>
+      <div class="row">
+        <input type="text" class="mono grow" id="roAccount" placeholder="钱包地址 0x…" />
+        <input type="text" class="mono grow" id="roRpc" placeholder="RPC https://…" />
+        <button class="ghost" id="roBtn">查询</button>
+      </div>
+      <p class="hint" style="margin:14px 0 8px">已经有 <code>GAME_CONFIG</code>（部署页完成时会给）的话，可以直接部署游戏页，在 <code>GAME_CONFIG</code> 栏位贴上即可。</p>
+      <div class="row"><button class="ghost" id="roVercel">部署到 Vercel</button><button class="ghost" id="roCloudflare">部署到 Cloudflare</button></div>
+    </section>
+  </div>
 
   <div id="main" class="hidden">
     <section class="card">
@@ -132,8 +145,26 @@ async function connect() {
     if (!w) return toast("找不到钱包，请安装钱包扩充功能或在钱包 App 内打开本页。", true);
     st.w = w;
   } catch (e) { return toast(G.errMsg(e), true); }
+  start();
+}
+
+// Everything this page does is a read, so an address and an RPC stand in for the wallet.
+async function connectReadOnly() {
+  const account = $("roAccount").value.trim(), rpc = $("roRpc").value.trim();
+  if (!ethers.isAddress(account)) return toast("钱包地址格式不对", true);
+  if (!/^https?:\/\//.test(rpc)) return toast("RPC 要是 http(s) 网址", true);
+  try {
+    const provider = new ethers.JsonRpcProvider(rpc, undefined, { staticNetwork: true });
+    const chainId = Number((await provider.getNetwork()).chainId);
+    st.w = { provider, account: ethers.getAddress(account), chainId, rpc, readOnly: true };
+  } catch (e) { return toast(`连不上这个 RPC：${G.errMsg(e)}`, true); }
+  G.lsSet("gameops_ro", { account, rpc });
+  start();
+}
+
+async function start() {
   $("connectBtn").classList.add("hidden");
-  $("acctPill").textContent = short(st.w.account); $("acctPill").classList.remove("hidden");
+  $("acctPill").textContent = short(st.w.account) + (st.w.readOnly ? "（只读）" : ""); $("acctPill").classList.remove("hidden");
   const chain = G.CHAINS[st.w.chainId];
   $("netPill").textContent = chain ? chain.name : "chain " + st.w.chainId; $("netPill").classList.remove("hidden");
   $("needWallet").classList.add("hidden"); $("main").classList.remove("hidden");
@@ -149,7 +180,7 @@ async function connect() {
   else {
     const saved = G.lsGet(savedKey(), null);
     if (saved) setBase(saved, "上次在这个浏览器产生的设定");
-    else { $("baseInfo").textContent = "没有找到现有设定：会从这个钱包部署过的游戏里，每款选最新的一个。"; $("rpcInput").value = G.lsGet(`gameops_rpc:${st.w.chainId}`, "") || chain?.rpc || ""; }
+    else { $("baseInfo").textContent = "没有找到现有设定：会从这个钱包部署过的游戏里，每款选最新的一个。"; $("rpcInput").value = G.lsGet(`gameops_rpc:${st.w.chainId}`, "") || chain?.rpc || st.w.rpc || ""; }
   }
   for (const k of G.lsGet(skipKey(), [])) if (!st.pick[k]) st.pick[k] = "";
   for (const a of G.lsGet(tokenOffKey(), [])) st.tokenOff.add(a);
@@ -429,6 +460,13 @@ const DEPLOY_URL = {
 for (const id of Object.keys(DEPLOY_URL)) $(id).onclick = () => { copy("gameConfigOut"); window.open(DEPLOY_URL[id], "_blank", "noopener"); };
 
 $("connectBtn").onclick = connect;
+$("roBtn").onclick = connectReadOnly;
+{
+  const ro = G.lsGet("gameops_ro", null);
+  if (ro) { $("roAccount").value = ro.account || ""; $("roRpc").value = ro.rpc || ""; }
+}
+$("roVercel").onclick = () => window.open(DEPLOY_URL.deployVercel, "_blank", "noopener");
+$("roCloudflare").onclick = () => window.open(DEPLOY_URL.deployCloudflare, "_blank", "noopener");
 (async () => {
   const eth = window.ethereum;
   try { if (eth && (await eth.request({ method: "eth_accounts" })).length) connect(); } catch {}

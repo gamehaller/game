@@ -762,7 +762,6 @@
  "加入其他 Router 地址 0x…": "Add another router address 0x…",
  "游戏页设定 V2": "Game page config V2",
  "游戏页靠 config.json 找到你的合约。这一页把你分几次部署的游戏合并成一份设定，不送交易、不花 gas；之后加了游戏，回来这里重新产生，再替换网站上的设定即可。": "The game pages find your contracts through config.json. This page merges the games you deployed in several runs into one config. It sends no transactions and costs no gas; after adding games, come back, produce it again and replace the config on your site.",
- "连接部署游戏的钱包，并切到游戏所在的链。": "Connect the wallet that deployed the games and switch to their chain.",
  "从现有设定开始（可选）": "Start from an existing config (optional)",
  "贴上网站目前的 config.json 或 GAME_CONFIG": "Paste the site's current config.json or GAME_CONFIG",
  "读取设定": "Load config",
@@ -797,5 +796,16 @@
  "第一次部署会多一笔交易建立 GameFactory（每条链只要一次，之后任何人都能共用）。这条链上已经有 GameFactory 的话，也可以填它的地址。": "The first deployment takes one extra transaction to create the GameFactory (once per chain, shared by everyone afterwards). If this chain already has a GameFactory, you can enter its address instead.",
  "第一次部署：用到的每款游戏合约会先上链一次（每款 1 笔交易），之后同一版可以重用。": "First deployment: each game contract you use goes on chain once (1 transaction each), and the same version is reused afterwards.",
  "部署合约": "Deploy contracts",
- "上线流程": "Launch steps"
+ "上线流程": "Launch steps",
+ "钱包地址格式不对": "That wallet address is not valid",
+ "RPC 要是 http(s) 网址": "The RPC must be an http(s) URL",
+ "连不上这个 RPC：": "Cannot reach this RPC: ",
+ "（只读）": " (read-only)",
+ "钱包地址 0x…": "Wallet address 0x…",
+ "连接部署游戏的钱包，并切到游戏所在的链。只是读取链上资料，不会送出交易。": "Connect the wallet that deployed the games and switch to their chain. This page only reads the chain; it sends no transactions.",
+ "不连钱包也可以": "Or without a wallet",
+ "输入部署游戏的钱包地址和那条链的 RPC，用同样的方式从链上查出你部署的游戏。": "Enter the address of the wallet that deployed the games and an RPC of that chain to look up your games the same way.",
+ "已经有": "Already have",
+ "（部署页完成时会给）的话，可以直接部署游戏页，在": "(the deploy page gives it when it finishes)? Deploy the game pages directly and paste it into the",
+ "栏位贴上即可。": "field."
 }
