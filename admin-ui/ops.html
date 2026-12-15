@@ -19,9 +19,14 @@
   .intro h1 { margin: 0; font-size: 28px; font-weight: 900; font-style: italic; letter-spacing: .03em; color: var(--cream); text-shadow: 2px 2px 0 var(--ink); }
   .intro .tag { margin: 6px 0 0; font-size: 15px; color: rgba(247,236,210,.9); line-height: 1.6; }
 
-  .actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 22px; }
+  .actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 30px; margin-bottom: 22px; }
+  /* 1 → 2 → 3: contracts, then the game pages, then day-to-day admin. */
+  .act:not(:last-child)::after {
+    content: "→"; position: absolute; right: -26px; top: 50%; transform: translateY(-50%);
+    font-size: 22px; font-weight: 900; color: var(--gold); text-shadow: 2px 2px 0 var(--ink); pointer-events: none;
+  }
   .act {
-    display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: var(--radius); text-decoration: none; color: var(--text);
+    position: relative; display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: var(--radius); text-decoration: none; color: var(--text);
     background: linear-gradient(165deg, var(--panel2), var(--panel)); border: 3px solid var(--ink);
     box-shadow: var(--shadow), inset 0 0 0 1px rgba(247,233,200,.10); transition: transform .08s, box-shadow .08s;
   }
@@ -83,7 +88,7 @@
   p.para { margin: 0 0 10px; font-size: 14px; color: rgba(247,236,210,.88); }
   .lead { font-size: 15px; }
 
-  @media (max-width: 860px) { .actions { grid-template-columns: 1fr; } }
+  @media (max-width: 860px) { .actions { grid-template-columns: 1fr; gap: 30px; } .act:not(:last-child)::after { content: "↓"; right: auto; left: 50%; top: auto; bottom: -29px; transform: translateX(-50%); } }
   @media (max-width: 680px), (hover: none) {
     .chip .shot { position: fixed; left: 50%; top: 50%; bottom: auto; transform: translate(-50%, -50%); width: min(62vw, 260px); }
     /* The open preview's backdrop belongs to the summary, so a tap anywhere toggles it closed. */
@@ -107,22 +112,22 @@
 
   <nav class="actions" aria-label="主要入口">
     <a class="act deploy" href="deploy.html">
-      <span class="coin" aria-hidden="true">＋</span>
-      <b>部署游戏</b>
+      <span class="coin" aria-hidden="true">1</span>
+      <b>部署合约</b>
       <p>选择区块链与游戏，用你的钱包完成部署。</p>
       <span class="go">开始部署 →</span>
     </a>
-    <a class="act admin" href="admin.html">
-      <span class="coin" aria-hidden="true">⚙</span>
-      <b>管理后台</b>
-      <p>赔率、下注限额、赔付资金、黑白名单与版本。</p>
-      <span class="go">进入后台 →</span>
-    </a>
     <a class="act lobby" href="config.html">
-      <span class="coin" aria-hidden="true">▶</span>
+      <span class="coin" aria-hidden="true">2</span>
       <b>前端部署</b>
       <p>产生游戏页设定，一键把游戏页部署到 Vercel 或 Cloudflare。</p>
       <span class="go">部署游戏页 →</span>
+    </a>
+    <a class="act admin" href="admin.html">
+      <span class="coin" aria-hidden="true">3</span>
+      <b>管理后台</b>
+      <p>赔率、下注限额、赔付资金、黑白名单与版本。</p>
+      <span class="go">进入后台 →</span>
     </a>
   </nav>
 
@@ -142,8 +147,8 @@
     <ol class="flow">
       <li><span class="n">1</span><div><b>连接钱包。</b><p>打开<a href="deploy.html">部署页</a>，选择要使用的区块链，例如以太坊或币安智能链。</p></div></li>
       <li><span class="n">2</span><div><b>部署游戏。</b><p>如果这条链上还没有可共用的部署工具，需要先用一笔交易创建工具，再用一笔交易部署九款游戏。已有工具时，只需后一笔交易。</p></div></li>
-      <li><span class="n">3</span><div><b>设置游戏。</b><p>用刚才的钱包登录<a href="admin.html">管理后台</a>，设置每款游戏的赔率和下注限额，准备好赔付资金。</p></div></li>
-      <li><span class="n">4</span><div><b>发布页面。</b><p>在<a href="config.html">游戏页设定</a>产生设定（分批部署的游戏也会合并在一起），再一键把游戏页部署到 Vercel 或 Cloudflare。如果你已有自己的游戏大厅，也可以按照对接说明接入这九款游戏。</p></div></li>
+      <li><span class="n">3</span><div><b>发布页面。</b><p>在<a href="config.html">游戏页设定</a>产生设定（分批部署的游戏也会合并在一起），再一键把游戏页部署到 Vercel 或 Cloudflare。如果你已有自己的游戏大厅，也可以按照对接说明接入这九款游戏。</p></div></li>
+      <li><span class="n">4</span><div><b>设置游戏。</b><p>用刚才的钱包登录<a href="admin.html">管理后台</a>，设置每款游戏的赔率和下注限额，准备好赔付资金。</p></div></li>
     </ol>
   </section>
 

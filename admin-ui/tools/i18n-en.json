@@ -795,5 +795,6 @@
  "产生设定（分批部署的游戏也会合并在一起），再一键把游戏页部署到 Vercel 或 Cloudflare。如果你已有自己的游戏大厅，也可以按照对接说明接入这九款游戏。": "to produce the config (games deployed in several runs are merged into one), then deploy the game pages to Vercel or Cloudflare in one click. If you already run your own game lobby, you can also plug in the nine games following the integration guide.",
  "第一次在这条链上使用，部署时会一并建立": "First use on this chain; it is created with your deployment",
  "第一次部署会多一笔交易建立 GameFactory（每条链只要一次，之后任何人都能共用）。这条链上已经有 GameFactory 的话，也可以填它的地址。": "The first deployment takes one extra transaction to create the GameFactory (once per chain, shared by everyone afterwards). If this chain already has a GameFactory, you can enter its address instead.",
- "第一次部署：用到的每款游戏合约会先上链一次（每款 1 笔交易），之后同一版可以重用。": "First deployment: each game contract you use goes on chain once (1 transaction each), and the same version is reused afterwards."
+ "第一次部署：用到的每款游戏合约会先上链一次（每款 1 笔交易），之后同一版可以重用。": "First deployment: each game contract you use goes on chain once (1 transaction each), and the same version is reused afterwards.",
+ "部署合约": "Deploy contracts"
 }
