@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regenerates admin-ui/i18n-dict.js (Traditional Chinese and English for the operator pages, see
-# tools/i18n-build.js). Rerun after changing any text on ops.html, deploy.html, admin.html,
+# tools/i18n-build.js). Rerun after changing any text on ops.html, deploy.html, admin.html, config.html,
 # game-ops.js or the releases.json changelog; it fails listing the pieces that still need English
 # in tools/i18n-en.json. Commit i18n-dict.js with the change.
 #

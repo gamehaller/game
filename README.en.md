@@ -4,7 +4,7 @@
 
 [简体中文](README.md)
 
-Smart contracts for ten on-chain games, plus three static pages for operators: the operator home, the deploy page and the admin console.
+Smart contracts for ten on-chain games, plus static pages for operators: the operator home, the deploy page, the game page config and the admin console.
 Results depend on block hashes; starting, drawing and settling rounds all happen in the contracts, with no house server.
 
 | Type | Games |
@@ -25,6 +25,7 @@ admin-ui/              operator pages (static, no backend)
   index.html             opens the operator home ops.html
   ops.html               operator home
   deploy.html            deploy page: connect a wallet, pick games, tokens, house money and settings, deploy
+  config.html            game page config: merges games deployed in several runs into one config.json (or GAME_CONFIG)
   admin.html             admin console: limits, odds, funds, access lists, upgrades, data
   game-v2-bytecode.js    contract bytecode and changelog used by the pages (built by admin-ui/tools/build-bytecode.sh)
   i18n-dict.js           Traditional Chinese and English for the pages (built by admin-ui/tools/build-i18n.sh)
@@ -55,6 +56,7 @@ Live (GitHub Pages, published by `.github/workflows/pages.yml` on every push to 
    If the chain has no GameFactory yet, it is deployed first (once per chain, usable by anyone afterwards); game contracts the chain lacks are deployed first too.
 2. Pick the games, enter each game's house money and limits per token, and press Deploy. Your wallet owns the contracts.
 3. When done the page produces a `config.json`; put it at the root of the site hosting the game pages so they find the contracts.
+   If you deploy in several runs, open `config.html` (game page config): it finds the games this wallet deployed on chain and merges them into one complete config.
 4. Later, sign in to `admin.html` with the owner wallet to change limits, odds, funds and access lists, or upgrade a contract.
 
 The pages come in Simplified Chinese, Traditional Chinese and English (switch at the top right). After changing page text,

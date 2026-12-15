@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>游戏页设定 V2</title>
+<meta name="referrer" content="no-referrer" />
+<meta name="theme-color" content="#e8463c" />
+<link rel="icon" type="image/png" href="gh-favicon.png" />
+<!-- Builds the game pages' config.json (SPEC.md §7.3) from routers already on chain: whatever
+     this wallet deployed in any number of deploy.html runs (GameDeployed events and this
+     browser's records), the site's current config, or addresses typed in. Static page; it sends
+     no transactions. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'none'" />
+<link rel="stylesheet" href="game-ops.css" />
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js" integrity="sha384-6Zl0Pc8zjSz8KvmNeXRvUQgY4ryFb+BwDvKCmLYcBME0joAaru491tQgi9B7zsMM" crossorigin="anonymous"></script>
+<script src="i18n-dict.js"></script>
+<script src="i18n.js"></script>
+<script src="game-ops.js"></script>
+<style>
+  .pickrow { display: grid; grid-template-columns: 150px 1fr; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid rgba(247,233,200,.08); }
+  .pickrow:last-child { border-bottom: 0; }
+  .pickrow select { width: 100%; }
+  .pickrow .note { grid-column: 2; margin-top: -4px; }
+  .toks label { display: inline-flex; gap: 6px; align-items: center; margin: 0 14px 6px 0; }
+  @media (max-width: 560px) { .pickrow { grid-template-columns: 1fr; } .pickrow .note { grid-column: 1; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <img class="logo" src="gh-mascot.png" alt="" width="78" height="78" />
+    <div class="title"><span class="kicker">游戏大厅</span><h1>游戏页设定</h1></div>
+    <span class="pill hidden" id="netPill"></span>
+    <span class="pill hidden mono" id="acctPill"></span>
+    <button id="connectBtn">连接钱包</button>
+    <nav><a href="ops.html">← 运营首页</a><a href="admin.html">管理已部署的游戏 →</a></nav>
+  </header>
+  <p class="lead">游戏页靠 config.json 找到你的合约。这一页把你分几次部署的游戏合并成一份设定，不送交易、不花 gas；之后加了游戏，回来这里重新产生，再替换网站上的设定即可。</p>
+
+  <div id="needWallet" class="banner info">连接部署游戏的钱包，并切到游戏所在的链。</div>
+
+  <div id="main" class="hidden">
+    <section class="card">
+      <h2><span class="step">1</span>从现有设定开始（可选）</h2>
+      <div id="baseInfo" class="hint"></div>
+      <label class="field" style="margin-top:10px">贴上网站目前的 config.json 或 GAME_CONFIG
+        <textarea id="importText" class="mono" style="min-height:60px" placeholder='{"chainId":…,"routersV2":{…}}'></textarea>
+      </label>
+      <div class="row" style="margin-top:8px">
+        <input type="text" class="mono grow" id="importUrl" placeholder="或输入游戏网站网址 https://…" />
+        <button class="ghost" id="importBtn">读取设定</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2><span class="step">2</span>每款游戏用哪个合约</h2>
+      <div id="scanInfo" class="hint">正在从链上查询这个钱包部署的游戏…</div>
+      <div id="picks" style="margin-top:6px"></div>
+      <div class="row" style="margin-top:10px">
+        <input type="text" class="mono grow" id="routerInput" placeholder="加入其他 Router 地址 0x…" />
+        <button class="ghost" id="routerAddBtn">加入</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2><span class="step">3</span>RPC 与下注代币</h2>
+      <label class="field">公开 RPC：游戏页的游戏钱包经由它送出开奖、领奖交易（浏览器要能跨网域调用）。
+        <input type="text" class="mono" id="rpcInput" placeholder="https://…" />
+      </label>
+      <div class="hint" style="margin:12px 0 6px">游戏页列出的下注代币（选中的游戏在链上开放的代币）</div>
+      <div id="tokens" class="toks hint">读取中…</div>
+    </section>
+
+    <section class="card">
+      <h2><span class="step">4</span>产生设定</h2>
+      <div id="outErr" class="banner err hidden"></div>
+      <div id="outBox" class="hidden">
+        <h3 class="sub">一键部署的游戏页（Vercel、Cloudflare）</h3>
+        <p class="hint" style="margin:0 0 8px">把这一行填进环境变量 <code>GAME_CONFIG</code>（整段替换旧值）。Vercel 改完要在 Deployments 按 Redeploy 才生效；Cloudflare 存档后会自动发布新版本。</p>
+        <textarea id="gameConfigOut" readonly style="min-height:60px"></textarea>
+        <div class="row" style="margin-top:8px"><button class="ghost" id="copyGameConfig">拷贝 GAME_CONFIG</button></div>
+        <h3 class="sub">其他静态主机</h3>
+        <p class="hint" style="margin:0 0 8px">存成 <code>config.json</code>，放在网站根目录，也就是 <code>v2/</code> 所在的那一层。</p>
+        <textarea id="configOut" readonly></textarea>
+        <div class="row" style="margin-top:8px"><button class="ghost" id="copyConfig">拷贝 config.json</button></div>
+        <h3 class="sub">用游戏 webserver 提供页面</h3>
+        <textarea id="envOut" readonly style="min-height:90px"></textarea>
+        <div class="row" style="margin-top:8px"><button class="ghost" id="copyEnv">拷贝环境变量</button></div>
+      </div>
+    </section>
+  </div>
+</div>
+<div id="toast" class="hidden"></div>
+
+<script>
+"use strict";
+const G = window.GameOps;
+const { ethers } = window;
+const { NATIVE, esc, short } = G;
+const GAMES = G.OFFERED; // games on hold (炸金花) are left out of the config
+const $ = (id) => document.getElementById(id);
+const HTTP_URL = /^https?:\/\/\S+$/i;
+// cands: game key -> Map(router lowercase -> { router, owner, ts, from: Set }); pick: key -> router or "".
+// base: the config the page started from (its extra fields carry over); tokenOff: tokens unticked.
+const st = { w: null, cands: new Map(), pick: {}, base: null, baseFrom: "", tokenOff: new Set(), tokens: [], checks: new Map() };
+const FROM_TEXT = { base: "目前设定", deploy: "这个浏览器部署的", chain: "链上查到", manual: "手动加入" };
+
+function toast(msg, isErr = false) {
+  const t = $("toast");
+  t.textContent = msg; t.className = isErr ? "err" : "";
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.add("hidden"), isErr ? 7000 : 3500);
+}
+const savedKey = () => `gameops_siteconfig:${st.w.chainId}`;
+// Games the operator set to 不放这款: kept out when the page opens again (newer deployments of
+// other games are still added).
+const skipKey = () => `gameops_siteskip:${st.w.chainId}`;
+const tokenOffKey = () => `gameops_sitetokenoff:${st.w.chainId}`;
+function fmtTime(ts) {
+  const d = new Date(ts * 1000), p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+// ===================== connect =====================
+
+async function connect() {
+  try {
+    const w = await G.connectWallet("gameops_wallet");
+    if (!w) return toast("找不到钱包，请安装钱包扩充功能或在钱包 App 内打开本页。", true);
+    st.w = w;
+  } catch (e) { return toast(G.errMsg(e), true); }
+  $("connectBtn").classList.add("hidden");
+  $("acctPill").textContent = short(st.w.account); $("acctPill").classList.remove("hidden");
+  const chain = G.CHAINS[st.w.chainId];
+  $("netPill").textContent = chain ? chain.name : "chain " + st.w.chainId; $("netPill").classList.remove("hidden");
+  $("needWallet").classList.add("hidden"); $("main").classList.remove("hidden");
+
+  // Start from this site's config.json (when the game webserver serves these pages), else the
+  // last config this browser produced for the chain.
+  let site = null;
+  try {
+    const r = await fetch(new URL("../config.json", location.href), { cache: "no-store" });
+    site = r.ok ? await r.json() : null;
+  } catch {}
+  if (site && Number(site.chainId) === st.w.chainId && site.routersV2) setBase(site, "这个网站目前的 config.json");
+  else {
+    const saved = G.lsGet(savedKey(), null);
+    if (saved) setBase(saved, "上次在这个浏览器产生的设定");
+    else { $("baseInfo").textContent = "没有找到现有设定：会从这个钱包部署过的游戏里，每款选最新的一个。"; $("rpcInput").value = G.lsGet(`gameops_rpc:${st.w.chainId}`, "") || chain?.rpc || ""; }
+  }
+  for (const k of G.lsGet(skipKey(), [])) if (!st.pick[k]) st.pick[k] = "";
+  for (const a of G.lsGet(tokenOffKey(), [])) st.tokenOff.add(a);
+  for (const r of G.lsGet(`gameops_routers:${st.w.chainId}`, [])) {
+    if (r.owner && r.owner.toLowerCase() !== st.w.account.toLowerCase()) continue;
+    addCand(r.key, r.router, { from: "deploy", owner: r.owner, block: r.block, at: r.at });
+  }
+  render();
+  await scanChain();
+  await fillTimes();
+  autoPick();
+  st.ready = true; // no output before the scan: a copy then would miss the newer deployments
+  render();
+}
+
+// ===================== candidates =====================
+
+function addCand(key, router, { from, owner, block, at } = {}) {
+  if (!G.gameByKey(key) || !ethers.isAddress(router)) return null;
+  if (!st.cands.has(key)) st.cands.set(key, new Map());
+  const m = st.cands.get(key), k = router.toLowerCase();
+  const c = m.get(k) || { router: ethers.getAddress(router), owner: null, block: null, ts: null, at: null, from: new Set() };
+  c.from.add(from);
+  if (owner) c.owner = owner;
+  if (block != null && c.block == null) c.block = block;
+  if (at && !c.at) c.at = at;
+  m.set(k, c);
+  return c;
+}
+
+function setBase(cfg, label) {
+  st.base = cfg; st.baseFrom = label;
+  for (const [k, a] of Object.entries(cfg.routersV2 || {})) {
+    if (!addCand(k, a, { from: "base" })) continue;
+    st.pick[k] = ethers.getAddress(a);
+  }
+  if (typeof cfg.rpcUrl === "string") $("rpcInput").value = cfg.rpcUrl;
+  st.baseTokens = (Array.isArray(cfg.tokens) ? cfg.tokens : []).map((t) => (typeof t === "string" ? t : t?.address)).filter((a) => a && ethers.isAddress(a));
+  const n = Object.keys(cfg.routersV2 || {}).length;
+  $("baseInfo").innerHTML = `起始设定：<b>${esc(label)}</b>（${n} 款游戏）。还没放进去的游戏，会从这个钱包部署过的里面选最新的一个；不要的改成「不放这款」。`;
+}
+
+// GameDeployed(kind, router, owner) of every factory this page knows, owner = this wallet.
+async function scanChain() {
+  const factories = [...new Set([G.KNOWN_FACTORIES[st.w.chainId], G.lsGet(`gameops_factory:${st.w.chainId}`, null), ...(G.OLDER_FACTORIES[st.w.chainId] || [])]
+    .filter(Boolean).map((a) => ethers.getAddress(a)))];
+  if (!factories.length) { $("scanInfo").textContent = "这条链上没有已知的 GameFactory，只列出这个浏览器的部署纪录和目前设定。"; return; }
+  try {
+    let n = 0;
+    for (const a of factories) {
+      const f = new ethers.Contract(a, G.FACTORY_ABI, st.w.provider);
+      for (const l of await f.queryFilter(f.filters.GameDeployed(null, null, st.w.account), 0)) {
+        if (addCand(G.gameByKind(l.args.kind)?.key, l.args.router, { from: "chain", owner: st.w.account, block: l.blockNumber })) n++;
+      }
+    }
+    $("scanInfo").textContent = `链上查到这个钱包部署的 ${n} 个游戏合约。`;
+  } catch (e) {
+    $("scanInfo").textContent = "这个节点不支持从头查询事件，只列出这个浏览器的部署纪录和目前设定；其他的可以在下面输入 router 地址。";
+  }
+}
+
+async function fillTimes() {
+  const blocks = new Set();
+  for (const m of st.cands.values()) for (const c of m.values()) if (c.block != null && c.ts == null) blocks.add(c.block);
+  const ts = new Map();
+  await Promise.all([...blocks].map(async (b) => { try { ts.set(b, Number((await st.w.provider.getBlock(b)).timestamp)); } catch {} }));
+  for (const m of st.cands.values()) for (const c of m.values()) if (c.ts == null) c.ts = ts.get(c.block) ?? (c.at ? Math.floor(c.at / 1000) : null);
+}
+const sorted = (key) => [...(st.cands.get(key)?.values() || [])].sort((x, y) => (y.ts ?? -1) - (x.ts ?? -1));
+const mine = (c) => c.from.has("chain") || c.from.has("deploy");
+
+// Games the starting config leaves out (or no config at all): the newest one this wallet deployed.
+function autoPick() {
+  for (const g of GAMES) {
+    if (st.pick[g.key] !== undefined) continue; // in the starting config
+    const c = sorted(g.key).find(mine);
+    st.pick[g.key] = c ? c.router : "";
+  }
+}
+
+// ===================== checks of the chosen routers =====================
+
+// Kind (by code) and owner of a router, cached; tokens: tokenList() where the impl has it.
+function check(router) {
+  const k = router.toLowerCase();
+  if (!st.checks.has(k)) st.checks.set(k, (async () => {
+    const p = st.w.provider;
+    if ((await p.getCode(router)) === "0x") return { error: "这个地址没有合约" };
+    const r = new ethers.Contract(router, G.ROUTER_ABI, p);
+    const [d, owner] = await Promise.all([G.detectGame(p, router), r.owner().catch(() => null)]);
+    let tokens = null;
+    try { tokens = [...await new ethers.Contract(router, G.COMMON_ABI, p).tokenList()].map((a) => ethers.getAddress(a)); } catch {}
+    return { key: d.game?.key || null, owner, tokens };
+  })().catch((e) => ({ error: G.errMsg(e) })));
+  return st.checks.get(k);
+}
+
+// ===================== render =====================
+
+function render() {
+  $("picks").innerHTML = GAMES.map((g) => {
+    const list = sorted(g.key), cur = st.pick[g.key] || "";
+    const opts = list.map((c) => {
+      const tags = [...c.from].map((f) => FROM_TEXT[f]).join("、");
+      return `<option value="${esc(c.router)}"${c.router === cur ? " selected" : ""}>${esc(short(c.router))} · ${c.ts ? esc(fmtTime(c.ts)) : "时间不明"} · ${esc(tags)}</option>`;
+    }).join("");
+    return `<div class="pickrow"><b>${esc(g.name)}</b>
+      <select data-key="${g.key}"${list.length ? "" : " disabled"}><option value="">${list.length ? "不放这款" : "没有部署纪录"}</option>${opts}</select>
+      <div class="note hint" data-note="${g.key}"></div></div>`;
+  }).join("");
+  renderNotes();
+  refresh();
+}
+
+async function renderNotes() {
+  for (const g of GAMES) {
+    const el = document.querySelector(`[data-note="${g.key}"]`), a = st.pick[g.key];
+    if (!el) continue;
+    if (!a) {
+      el.textContent = sorted(g.key).some(mine) ? "这款不会出现在游戏页。" : "";
+      continue;
+    }
+    const newest = sorted(g.key).find(mine);
+    const c = await check(a);
+    if (st.pick[g.key] !== a) continue;
+    const bits = [];
+    if (c.error) bits.push(`<span class="err">读取失败：${esc(c.error)}</span>`);
+    else {
+      if (c.key && c.key !== g.key) bits.push(`<span class="err">这是${esc(G.gameByKey(c.key).name)}的合约，不是${esc(g.name)}。</span>`);
+      if (c.owner && c.owner.toLowerCase() !== st.w.account.toLowerCase()) bits.push(`<span class="warn">owner 是 <span class="mono">${esc(short(c.owner))}</span>，不是目前的钱包。</span>`);
+    }
+    if (newest && newest.router !== a && (newest.ts ?? 0) > (st.cands.get(g.key).get(a.toLowerCase())?.ts ?? 0)) bits.push(`<span class="warn">这个钱包有更新的部署 <span class="mono">${esc(short(newest.router))}</span>。</span>`);
+    bits.push(`<a href="admin.html?router=${esc(a)}">管理</a>`);
+    el.innerHTML = bits.join(" ");
+  }
+}
+
+let refreshing = 0;
+async function refresh() {
+  const run = ++refreshing;
+  const picked = GAMES.filter((g) => st.pick[g.key]);
+  // Tokens: native first, then what the chosen games allow on chain; for impls without
+  // tokenList() the starting config's tokens that the game allows.
+  const count = new Map([[NATIVE.toLowerCase(), 0]]);
+  const bump = (a) => count.set(a.toLowerCase(), (count.get(a.toLowerCase()) || 0) + 1);
+  for (const g of picked) {
+    const c = await check(st.pick[g.key]);
+    if (c.tokens) { c.tokens.forEach(bump); continue; }
+    const game = new ethers.Contract(st.pick[g.key], G.COMMON_ABI, st.w.provider);
+    for (const a of [NATIVE, ...(st.baseTokens || [])]) { try { if (await game.isTokenAllowed(a)) bump(a); } catch {} }
+  }
+  for (const a of st.baseTokens || []) if (!count.has(a.toLowerCase())) count.set(a.toLowerCase(), 0);
+  const tokens = [];
+  for (const [a, n] of count) {
+    let info;
+    try { info = await G.tokenInfo(st.w.provider, st.w.chainId, ethers.getAddress(a)); } catch { info = { address: ethers.getAddress(a), symbol: short(a) }; }
+    tokens.push({ address: info.address, symbol: info.symbol, n });
+  }
+  if (run !== refreshing) return;
+  st.tokens = tokens;
+  $("tokens").innerHTML = tokens.map((t) => `<label><input type="checkbox" data-tok="${esc(t.address)}"${st.tokenOff.has(t.address.toLowerCase()) || !t.n ? "" : " checked"}>
+      <b>${esc(t.symbol)}</b>${t.address === NATIVE ? "" : ` <span class="mono">${esc(short(t.address))}</span>`}
+      <span class="hint">${t.n ? `${t.n} 款开放` : "选中的游戏都没开放"}</span></label>`).join("") || "—";
+  output();
+}
+
+function output() {
+  if (!st.ready) { $("outErr").classList.add("hidden"); $("outBox").classList.add("hidden"); return; }
+  const chosen = GAMES.filter((g) => st.pick[g.key]);
+  const rpc = $("rpcInput").value.trim();
+  const tokens = [...document.querySelectorAll("[data-tok]")].filter((x) => x.checked).map((x) => x.dataset.tok);
+  const errs = [];
+  if (!chosen.length) errs.push("至少要放一款游戏。");
+  if (!HTTP_URL.test(rpc)) errs.push("公开 RPC 要填 http(s) 网址。");
+  if (!tokens.length) errs.push("至少要选一种下注代币。");
+  $("outErr").innerHTML = errs.map(esc).join("<br>");
+  $("outErr").classList.toggle("hidden", !errs.length);
+  $("outBox").classList.toggle("hidden", !!errs.length);
+  if (errs.length) return;
+  const chain = G.CHAINS[st.w.chainId], b = st.base || {};
+  const routersV2 = Object.fromEntries(chosen.map((g) => [g.key, st.pick[g.key]]));
+  // Display fields carry over from the starting config. readRpc only as an absolute URL: the game
+  // webserver's "rpc" is a same-site proxy that a static host does not have.
+  const str = (v) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+  const url = (v) => (str(v) && HTTP_URL.test(v.trim()) ? v.trim() : undefined);
+  const config = { chainId: st.w.chainId, chainName: str(b.chainName) || chain?.name, nativeSymbol: str(b.nativeSymbol) || chain?.symbol,
+    explorerUrl: url(b.explorerUrl) || chain?.explorer, rpcUrl: rpc, readRpc: url(b.readRpc), routersV2, tokens };
+  for (const k of Object.keys(config)) if (config[k] === undefined) delete config[k];
+  $("configOut").value = JSON.stringify(config, null, 2);
+  $("gameConfigOut").value = JSON.stringify(config);
+  $("envOut").value = [`GAME_CHAIN_ID=${st.w.chainId}`, `GAME_RPC_URL=${rpc}`,
+    ...Object.entries(routersV2).map(([k, r]) => `GAME_ROUTER_V2_${k.toUpperCase()}=${r}`), `GAME_TOKENS=${tokens.join(",")}`].join("\n");
+  G.lsSet(savedKey(), config);
+  G.lsSet(tokenOffKey(), [...st.tokenOff]);
+  G.lsSet(skipKey(), GAMES.filter((g) => st.pick[g.key] === "" && sorted(g.key).some(mine)).map((g) => g.key));
+  G.lsSet(`gameops_rpc:${st.w.chainId}`, rpc);
+}
+
+// ===================== events =====================
+
+$("picks").onchange = (e) => {
+  const s = e.target.closest("[data-key]"); if (!s) return;
+  st.pick[s.dataset.key] = s.value;
+  renderNotes(); refresh();
+};
+$("tokens").onchange = (e) => {
+  const x = e.target.closest("[data-tok]"); if (!x) return;
+  const k = x.dataset.tok.toLowerCase();
+  if (x.checked) st.tokenOff.delete(k); else st.tokenOff.add(k);
+  output();
+};
+$("rpcInput").oninput = output;
+
+$("routerAddBtn").onclick = async () => {
+  const a = $("routerInput").value.trim();
+  if (!ethers.isAddress(a)) return toast("Router 地址格式不正确。", true);
+  const c = await check(a);
+  if (c.error) return toast("读取失败：" + c.error, true);
+  if (!c.key) return toast("认不出这是哪一款游戏的合约。", true);
+  if (!GAMES.some((g) => g.key === c.key)) return toast(`${G.gameByKey(c.key).name}暂不开放，不会放进设定。`, true);
+  addCand(c.key, a, { from: "manual", owner: c.owner });
+  st.pick[c.key] = ethers.getAddress(a);
+  $("routerInput").value = "";
+  toast(`已换成这个合约：${G.gameByKey(c.key).name}`);
+  render();
+};
+
+// Accepts config.json / GAME_CONFIG (JSON) or the webserver's GAME_* lines.
+function parseConfig(text) {
+  const s = text.trim();
+  if (s.startsWith("{")) return JSON.parse(s);
+  const env = {};
+  for (const line of s.split(/\r?\n/)) { const m = line.match(/^\s*(?:export\s+)?(GAME_[A-Z0-9_]+)\s*=\s*(.*?)\s*$/); if (m) env[m[1]] = m[2].replace(/^["']|["']$/g, ""); }
+  if (env.GAME_CONFIG) return JSON.parse(env.GAME_CONFIG);
+  if (!env.GAME_CHAIN_ID) throw new Error("看不懂这段内容：请贴 config.json、GAME_CONFIG 或 GAME_* 环境变量。");
+  const routersV2 = {};
+  for (const [k, v] of Object.entries(env)) if (k.startsWith("GAME_ROUTER_V2_") && v) routersV2[k.slice(15).toLowerCase()] = v;
+  return { chainId: Number(env.GAME_CHAIN_ID), rpcUrl: env.GAME_RPC_URL || "", routersV2, tokens: (env.GAME_TOKENS || "").split(",").map((t) => t.trim()).filter(Boolean) };
+}
+$("importBtn").onclick = async () => {
+  let cfg;
+  try {
+    const url = $("importUrl").value.trim(), text = $("importText").value.trim();
+    if (url) {
+      const u = new URL(/config\.json(\?|$)/.test(url) ? url : url.replace(/\/?(#.*)?$/, "/") + "config.json");
+      const r = await fetch(u, { cache: "no-store" });
+      if (!r.ok) throw new Error(`HTTP ${r.status}（${u}）`);
+      cfg = await r.json();
+    } else if (text) cfg = parseConfig(text);
+    else return toast("先贴上设定内容，或输入网站网址。", true);
+  } catch (e) {
+    return toast(e instanceof TypeError ? "读不到这个网址（可能不允许跨网域读取），请改贴 config.json 的内容。" : "读取失败：" + (e.message || e), true);
+  }
+  if (!cfg || typeof cfg !== "object" || !cfg.routersV2) return toast("这份内容没有 routersV2。", true);
+  if (Number(cfg.chainId) !== st.w.chainId) return toast(`这份设定是 chain ${cfg.chainId} 的，钱包目前在 chain ${st.w.chainId}。请在钱包切换网络。`, true);
+  st.pick = {}; st.tokenOff.clear();
+  setBase(cfg, "贴上的设定");
+  autoPick();
+  render();
+  toast("已读取现有设定");
+};
+
+const copy = (id) => navigator.clipboard.writeText($(id).value).then(() => toast("已拷贝"), () => { $(id).select(); toast("请手动拷贝（浏览器不允许写入剪贴板）", true); });
+$("copyConfig").onclick = () => copy("configOut");
+$("copyGameConfig").onclick = () => copy("gameConfigOut");
+$("copyEnv").onclick = () => copy("envOut");
+
+$("connectBtn").onclick = connect;
+(async () => {
+  const eth = window.ethereum;
+  try { if (eth && (await eth.request({ method: "eth_accounts" })).length) connect(); } catch {}
+})();
+</script>
+</body>
+</html>

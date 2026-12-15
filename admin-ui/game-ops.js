@@ -19,7 +19,9 @@
     { key: "blackjack", id: "blackjack", kind: 5, name: "二十一点", type: "blackjack", impl: "BlackjackV2Impl", page: "blackjack.html" },
     { key: "paigow", id: "pai-gow", kind: 6, name: "牌九", type: "draw", impl: "PaiGowV2Impl", page: "paigow.html", roundDuration: 30, betCutoff: 5, revealWindow: false, multiplierBps: 19400 },
     { key: "fruit", id: "fruit-machine", kind: 7, name: "经典水果机", type: "fruit", impl: "FruitMachineV2Impl", page: "fruit.html" },
-    { key: "zhajinhua", id: "zha-jin-hua", kind: 8, name: "炸金花", type: "zjh", impl: "ZhaJinHuaV2Impl", page: "zhajinhua.html" },
+    // hold: not offered on deploy.html / config.html for now (waiting for the multiplayer version,
+    // 2026-12-15); the contract stays and admin.html still manages deployed routers. ?all=1 shows it.
+    { key: "zhajinhua", id: "zha-jin-hua", kind: 8, name: "炸金花", type: "zjh", impl: "ZhaJinHuaV2Impl", page: "zhajinhua.html", hold: true },
     { key: "niuniu", id: "niuniu", kind: 9, name: "斗牛", type: "niuniu", impl: "NiuniuV2Impl", page: "niuniu.html" },
   ];
   const BATTLE_LIMITS = { maxRevealWindow: 600, maxJoinWindow: 7 * 86400, maxPlayerActiveRounds: 100 };
@@ -29,8 +31,8 @@
   // Public RPCs are only defaults for the generated config.json (the shadow wallet sends
   // through it); the pages themselves talk to the chain through the wallet.
   const CHAINS = {
-    1: { name: "Ethereum", symbol: "ETH", rpc: "" },
-    56: { name: "BNB Smart Chain", symbol: "BNB", rpc: "" },
+    1: { name: "Ethereum", symbol: "ETH", rpc: "", explorer: "https://etherscan.io" },
+    56: { name: "BNB Smart Chain", symbol: "BNB", rpc: "", explorer: "https://bscscan.com" },
     31337: { name: "Anvil", symbol: "ETH", rpc: "" },
   };
   // Factories this page trusts without asking (their code equals the bundled GameFactory
@@ -245,6 +247,8 @@
   const short = (a) => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "");
   const gameByKey = (k) => GAMES.find((g) => g.key === k);
   const gameByKind = (k) => GAMES.find((g) => g.kind === Number(k));
+  const SHOW_ALL = new URLSearchParams(location.search).get("all") === "1";
+  const OFFERED = GAMES.filter((g) => !g.hold || SHOW_ALL);
   const nativeSymbol = (chainId) => CHAINS[chainId]?.symbol || "原生币";
 
   function errMsg(e) {
@@ -542,7 +546,7 @@
   });
 
   window.GameOps = {
-    NATIVE, GAMES, CHAINS, KNOWN_FACTORIES, OLDER_FACTORIES, BATTLE_LIMITS, DRAW_LIMITS, BLACKJACK_LIMITS,
+    NATIVE, GAMES, OFFERED, CHAINS, KNOWN_FACTORIES, OLDER_FACTORIES, BATTLE_LIMITS, DRAW_LIMITS, BLACKJACK_LIMITS,
     FACTORY_ABI, ROUTER_ABI, COMMON_ABI, ACCESS_ABI, ACCESS_DENYLIST, ACCESS_ALLOWLIST, BATTLE_ABI, DRAW_ABI, BLACKJACK_ABI, FRUIT_ABI, ZJH_ABI, FRUIT_MAX_MULTIPLIER, ABI_BY_TYPE, ODDS_ABI, ERC20_ABI, ERR_IFACE,
     lsGet, lsSet, esc, short, gameByKey, gameByKind, nativeSymbol, errMsg,
     loadBytecode, implNameOf, verifyFactory, findImpl, implKey, detectGame, tokenInfo, fmt, parseAmount,

@@ -1,7 +1,7 @@
 // Builds admin-ui/i18n-dict.js (window.GAMEOPS_I18N) for the operator pages from their Simplified
 // Chinese source text. Run through build-i18n.sh (it provides acorn, acorn-walk and opencc-js).
 //
-// Every CJK piece is extracted from ops.html, deploy.html, admin.html (markup and inline scripts),
+// Every CJK piece is extracted from ops.html, deploy.html, admin.html, config.html (markup and inline scripts),
 // game-ops.js and the releases.json changelog: string literals and template literal pieces split
 // at ${...} and at HTML tags (a piece that is the inside of a tag contributes its attribute values).
 // i18n.js replaces these pieces in the rendered page, longest first, so text built from several
@@ -13,7 +13,7 @@ const fs = require("fs"), path = require("path");
 const acorn = require("acorn"), walk = require("acorn-walk"), OpenCC = require("opencc-js");
 
 const V2 = path.resolve(__dirname, "..");
-const SOURCES = ["ops.html", "deploy.html", "admin.html", "game-ops.js", "tools/releases.json"];
+const SOURCES = ["ops.html", "deploy.html", "admin.html", "config.html", "game-ops.js", "tools/releases.json"];
 const CJK = /[㐀-鿿]/;
 
 const pieces = new Set();

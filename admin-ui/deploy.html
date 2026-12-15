@@ -97,10 +97,15 @@
     <section class="card hidden" id="resultCard">
       <h2>完成</h2>
       <div id="results"></div>
+      <div class="banner info">下面的设定只有这一次部署的游戏。分批部署的话，到<a href="config.html">游戏页设定</a>把之前部署的和这次的合并成一份。</div>
       <h3 class="sub">自架游戏页（Vercel、Cloudflare Pages 或任何静态主机）</h3>
       <p class="hint" style="margin:0 0 8px">上传整个 <code>contract/src/dapp</code> 目录，并把下面内容存成网站根目录的 <code>config.json</code>（<code>v2/</code> 的上一层）。游戏页就会自动找到这些合约。</p>
       <textarea id="configOut" readonly></textarea>
       <div class="row" style="margin-top:8px"><button class="ghost" id="copyConfig">拷贝 config.json</button></div>
+      <h3 class="sub">一键部署游戏页（Vercel、Cloudflare）</h3>
+      <p class="hint" style="margin:0 0 8px">部署时把下面这一行填进环境变量 <code>GAME_CONFIG</code>，内容与上面的 config.json 相同。</p>
+      <textarea id="gameConfigOut" readonly style="min-height:60px"></textarea>
+      <div class="row" style="margin-top:8px"><button class="ghost" id="copyGameConfig">拷贝 GAME_CONFIG</button></div>
       <h3 class="sub">用游戏 webserver 提供页面</h3>
       <textarea id="envOut" readonly style="min-height:90px"></textarea>
       <div class="row" style="margin-top:8px">
@@ -215,9 +220,9 @@ function useFactory(address) {
 async function findImpls() {
   const factories = [st.factory?.address, ...(G.OLDER_FACTORIES[st.w.chainId] || [])].filter(Boolean);
   await Promise.all(GAMES.map(async (g) => { st.impls[g.key] = await G.findImpl(st.w.provider, st.w.chainId, g, factories).catch(() => null); }));
-  const found = GAMES.filter((g) => st.impls[g.key]);
+  const found = G.OFFERED.filter((g) => st.impls[g.key]);
   $("implInfo").innerHTML = found.length
-    ? `已部署 ${found.length} 款：${found.map((g) => esc(g.name)).join("、")}${found.length < GAMES.length ? `。其余部署时会先部署（每款 1 笔交易）。` : "。"}`
+    ? `已部署 ${found.length} 款：${found.map((g) => esc(g.name)).join("、")}${found.length < G.OFFERED.length ? `。其余部署时会先部署（每款 1 笔交易）。` : "。"}`
     : `都还没有部署：用到的每款游戏会先部署一次（每款 1 笔交易），之后同一版可以重用。`;
   renderGames(); renderPlan();
 }
@@ -234,7 +239,7 @@ $("factoryCheckBtn").onclick = async () => {
 // ===================== form =====================
 
 function renderGames() {
-  $("games").innerHTML = GAMES.map((g) => `<label class="game"><input type="checkbox" data-game="${g.key}" ${st.selected.has(g.key) ? "checked" : ""}>
+  $("games").innerHTML = G.OFFERED.map((g) => `<label class="game"><input type="checkbox" data-game="${g.key}" ${st.selected.has(g.key) ? "checked" : ""}>
     <span><b>${esc(g.name)}</b><small>${TYPE_TEXT[g.type]}${g.multiplierBps ? `<br>赔率 ${g.multiplierBps / 10000} 倍（部署后可在管理页调整）` : ""}${st.bc ? `<br>v${esc(st.bc.contracts[g.impl].version)}` : ""}</small></span></label>`).join("");
 }
 $("games").onchange = (e) => {
@@ -617,13 +622,20 @@ function renderResults() {
       <a href="admin.html?router=${esc(r)}">管理</a></td></tr>`;
   }).join("");
   $("results").innerHTML = `<div class="banner ok">全部完成。合约 owner 是 <span class="mono">${esc(short(st.w.account))}</span>。</div><table class="kv">${rows}</table>`;
-  const config = { chainId: st.w.chainId, rpcUrl: j.config.rpc || undefined, routersV2: j.routers, tokens: j.config.tokens.map((t) => t.address) };
+  // chainName, nativeSymbol and explorerUrl are optional extras (the game webserver's config.json
+  // has none of them); tokens stays a list of addresses, which every reader expects.
+  const chain = G.CHAINS[st.w.chainId];
+  const tokens = j.config.tokens.map((t) => t.address);
+  const config = { chainId: st.w.chainId, chainName: chain?.name, nativeSymbol: chain?.symbol, explorerUrl: chain?.explorer,
+    rpcUrl: j.config.rpc || undefined, routersV2: j.routers, tokens };
   $("configOut").value = JSON.stringify(config, null, 2);
+  $("gameConfigOut").value = JSON.stringify(config);
   $("envOut").value = [`GAME_CHAIN_ID=${st.w.chainId}`, j.config.rpc ? `GAME_RPC_URL=${j.config.rpc}` : "# GAME_RPC_URL=<public RPC>",
-    ...Object.entries(j.routers).map(([k, r]) => `GAME_ROUTER_V2_${k.toUpperCase()}=${r}`)].join("\n");
+    ...Object.entries(j.routers).map(([k, r]) => `GAME_ROUTER_V2_${k.toUpperCase()}=${r}`), `GAME_TOKENS=${tokens.join(",")}`].join("\n");
 }
 const copy = (id) => navigator.clipboard.writeText($(id).value).then(() => toast("已拷贝"), () => { $(id).select(); toast("请手动拷贝（浏览器不允许写入剪贴板）", true); });
 $("copyConfig").onclick = () => copy("configOut");
+$("copyGameConfig").onclick = () => copy("gameConfigOut");
 $("copyEnv").onclick = () => copy("envOut");
 
 $("connectBtn").onclick = connect;
