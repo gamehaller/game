@@ -71,11 +71,18 @@
     </section>
 
     <section class="card">
-      <h2><span class="step">4</span>自架游戏页用的公开 RPC</h2>
+      <h2><span class="step">4</span>自架游戏页用的公开 RPC 与显示名称</h2>
       <label class="field">游戏页的游戏钱包经由这个 RPC 送出开奖、领奖交易（浏览器要能跨网域调用）。只用来产生 config.json，不影响部署。
         <input type="text" class="mono" id="rpcInput" placeholder="https://…" />
         <div id="rpcPicks" class="hint rpcpicks"></div>
+        <div id="rpcCheck" class="hint"></div>
       </label>
+      <div class="hint" style="margin:12px 0 6px">游戏页显示用（选填，不影响合约）：页面不认识这条链时，没填会显示成 ETH。</div>
+      <div class="row">
+        <label class="field grow">链名称<input type="text" id="chainNameInput" placeholder="例如 My Chain" /></label>
+        <label class="field grow">原生币符号<input type="text" id="nativeSymbolInput" placeholder="例如 ETH" /></label>
+        <label class="field grow">区块浏览器网址<input type="text" class="mono" id="explorerInput" placeholder="https://…" /></label>
+      </div>
     </section>
 
     <section class="card">
@@ -155,6 +162,12 @@ async function connect() {
   $("chainInfo").textContent = chain ? `${chain.name}，chain id ${st.w.chainId}，原生币 ${chain.symbol}` : `chain id ${st.w.chainId}`;
   $("rpcInput").value = G.lsGet(`gameops_rpc:${st.w.chainId}`, "") || chain?.rpc || "";
   G.rpcPicks($("rpcPicks"), st.w.chainId, $("rpcInput"));
+  G.watchRpc($("rpcInput"), st.w.chainId, $("rpcCheck"));
+  {
+    const c = G.CHAINS[st.w.chainId], saved = G.lsGet(`gameops_display:${st.w.chainId}`, {});
+    if (c) { $("chainNameInput").placeholder = c.name; $("nativeSymbolInput").placeholder = c.symbol; if (c.explorer) $("explorerInput").placeholder = c.explorer; }
+    $("chainNameInput").value = saved.chainName || ""; $("nativeSymbolInput").value = saved.nativeSymbol || ""; $("explorerInput").value = saved.explorerUrl || "";
+  }
   st.impls = {};
   st.tokens = [{ address: NATIVE, info: await G.tokenInfo(st.w.provider, st.w.chainId, NATIVE), enabled: true }];
   try { st.bc = await G.loadBytecode(); } catch (e) { toast(G.errMsg(e), true); }
@@ -353,6 +366,12 @@ $("gamePanes").onclick = (e) => {
   toast("已套用到其他已选游戏");
 };
 $("rpcInput").oninput = () => { G.lsSet(`gameops_rpc:${st.w.chainId}`, $("rpcInput").value.trim()); };
+// Display fields of the generated config (blank = the page's chain list, else nothing).
+function displayFields() {
+  const v = (id) => $(id).value.trim() || undefined;
+  return { chainName: v("chainNameInput"), nativeSymbol: v("nativeSymbolInput"), explorerUrl: /^https?:\/\//.test($("explorerInput").value.trim()) ? v("explorerInput") : undefined };
+}
+for (const id of ["chainNameInput", "nativeSymbolInput", "explorerInput"]) $(id).oninput = () => G.lsSet(`gameops_display:${st.w.chainId}`, displayFields());
 
 // ===================== plan =====================
 
@@ -400,7 +419,7 @@ function buildConfig() {
     if (!Number.isInteger(v) || v < p.min || v > p.max) err(g, `${p.label}必须是 ${p.min}～${p.max} 的整数秒。`);
     else if (v !== p.def) durations[g.key] = v;
   }
-  return { errs, warns, errsBy, config: { games: games.map((g) => g.key), tokens: tokens.map((t) => ({ address: t.address, symbol: t.info.symbol, decimals: t.info.decimals })), per, durations, rpc: $("rpcInput").value.trim() } };
+  return { errs, warns, errsBy, config: { games: games.map((g) => g.key), tokens: tokens.map((t) => ({ address: t.address, symbol: t.info.symbol, decimals: t.info.decimals })), per, durations, rpc: $("rpcInput").value.trim(), display: displayFields() } };
 }
 // One game's values for one token. Jobs saved before per-game settings kept them on the token.
 const pv = (cfg, k, t) => cfg.per?.[k]?.[t.address] ?? t;
@@ -628,8 +647,10 @@ function renderResults() {
   // has none of them); tokens stays a list of addresses, which every reader expects.
   const chain = G.CHAINS[st.w.chainId];
   const tokens = j.config.tokens.map((t) => t.address);
-  const config = { chainId: st.w.chainId, chainName: chain?.name, nativeSymbol: chain?.symbol, explorerUrl: chain?.explorer,
+  const d = j.config.display || {};
+  const config = { chainId: st.w.chainId, chainName: d.chainName || chain?.name, nativeSymbol: d.nativeSymbol || chain?.symbol, explorerUrl: d.explorerUrl || chain?.explorer,
     rpcUrl: j.config.rpc || undefined, routersV2: j.routers, tokens };
+  for (const k of Object.keys(config)) if (config[k] === undefined) delete config[k];
   $("configOut").value = JSON.stringify(config, null, 2);
   $("gameConfigOut").value = JSON.stringify(config);
   $("envOut").value = [`GAME_CHAIN_ID=${st.w.chainId}`, j.config.rpc ? `GAME_RPC_URL=${j.config.rpc}` : "# GAME_RPC_URL=<public RPC>",

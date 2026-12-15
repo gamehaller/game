@@ -82,7 +82,14 @@
       <label class="field">公开 RPC：游戏页的游戏钱包经由它送出开奖、领奖交易（浏览器要能跨网域调用）。
         <input type="text" class="mono" id="rpcInput" placeholder="https://…" />
         <div id="rpcPicks" class="hint rpcpicks"></div>
+        <div id="rpcCheck" class="hint"></div>
       </label>
+      <div class="hint" style="margin:12px 0 6px">游戏页显示用（选填，不影响合约）：页面不认识这条链时，没填会显示成 ETH。</div>
+      <div class="row">
+        <label class="field grow">链名称<input type="text" id="chainNameInput" placeholder="例如 My Chain" /></label>
+        <label class="field grow">原生币符号<input type="text" id="nativeSymbolInput" placeholder="例如 ETH" /></label>
+        <label class="field grow">区块浏览器网址<input type="text" class="mono" id="explorerInput" placeholder="https://…" /></label>
+      </div>
       <div class="hint" style="margin:12px 0 6px">游戏页列出的下注代币（选中的游戏在链上开放的代币）</div>
       <div id="tokens" class="toks hint">读取中…</div>
     </section>
@@ -120,7 +127,7 @@ const $ = (id) => document.getElementById(id);
 const HTTP_URL = /^https?:\/\/\S+$/i;
 // cands: game key -> Map(router lowercase -> { router, owner, ts, from: Set }); pick: key -> router or "".
 // base: the config the page started from (its extra fields carry over); tokenOff: tokens unticked.
-const st = { w: null, cands: new Map(), pick: {}, base: null, baseFrom: "", tokenOff: new Set(), tokens: [], checks: new Map() };
+const st = { rpcChk: new Map(), w: null, cands: new Map(), pick: {}, base: null, baseFrom: "", tokenOff: new Set(), tokens: [], checks: new Map() };
 const FROM_TEXT = { base: "目前设定", deploy: "这个浏览器部署的", chain: "链上查到", manual: "手动加入" };
 
 function toast(msg, isErr = false) {
@@ -170,6 +177,11 @@ async function start() {
   $("netPill").textContent = chain ? chain.name : "chain " + st.w.chainId; $("netPill").classList.remove("hidden");
   $("needWallet").classList.add("hidden"); $("main").classList.remove("hidden");
   G.rpcPicks($("rpcPicks"), st.w.chainId, $("rpcInput"));
+  st.rpcRun = G.watchRpc($("rpcInput"), st.w.chainId, $("rpcCheck"));
+  {
+    const c = G.CHAINS[st.w.chainId];
+    if (c) { $("chainNameInput").placeholder = c.name; $("nativeSymbolInput").placeholder = c.symbol; if (c.explorer) $("explorerInput").placeholder = c.explorer; }
+  }
 
   // Start from this site's config.json (when the game webserver serves these pages), else the
   // last config this browser produced for the chain.
@@ -220,6 +232,8 @@ function setBase(cfg, label) {
     st.pick[k] = ethers.getAddress(a);
   }
   if (typeof cfg.rpcUrl === "string") $("rpcInput").value = cfg.rpcUrl;
+  for (const [id, k] of [["chainNameInput", "chainName"], ["nativeSymbolInput", "nativeSymbol"], ["explorerInput", "explorerUrl"]])
+    if (typeof cfg[k] === "string" && cfg[k].trim()) $(id).value = cfg[k].trim();
   st.baseTokens = (Array.isArray(cfg.tokens) ? cfg.tokens : []).map((t) => (typeof t === "string" ? t : t?.address)).filter((a) => a && ethers.isAddress(a));
   const n = Object.keys(cfg.routersV2 || {}).length;
   $("baseInfo").innerHTML = `起始设定：<b>${esc(label)}</b>（${n} 款游戏）。还没放进去的游戏，会从这个钱包部署过的里面选最新的一个；不要的改成「不放这款」。`;
@@ -353,23 +367,38 @@ function output() {
   if (!st.ready) { $("outErr").classList.add("hidden"); $("outBox").classList.add("hidden"); return; }
   const chosen = GAMES.filter((g) => st.pick[g.key]);
   const rpc = $("rpcInput").value.trim();
+  if (rpc !== st.lastRpc) { st.lastRpc = rpc; st.rpcRun?.(); }
   const tokens = [...document.querySelectorAll("[data-tok]")].filter((x) => x.checked).map((x) => x.dataset.tok);
   const errs = [];
   if (!chosen.length) errs.push("至少要放一款游戏。");
   if (!HTTP_URL.test(rpc)) errs.push("公开 RPC 要填 http(s) 网址。");
   if (!tokens.length) errs.push("至少要选一种下注代币。");
+  const explorer = $("explorerInput").value.trim();
+  if (explorer && !HTTP_URL.test(explorer)) errs.push("区块浏览器网址要是 http(s) 网址。");
+  // The RPC must serve this chain (a mainnet URL with a testnet config reads empty contracts).
+  if (!errs.length) {
+    const res = st.rpcChk.get(rpc);
+    if (!res) {
+      G.rpcChainId(rpc).then((r) => { st.rpcChk.set(rpc, r); output(); });
+      $("outErr").classList.add("hidden"); $("outBox").classList.add("hidden");
+      return;
+    }
+    const bad = G.rpcProblem(res, st.w.chainId);
+    if (bad) errs.push(bad);
+  }
   $("outErr").innerHTML = errs.map(esc).join("<br>");
   $("outErr").classList.toggle("hidden", !errs.length);
   $("outBox").classList.toggle("hidden", !!errs.length);
   if (errs.length) return;
   const chain = G.CHAINS[st.w.chainId], b = st.base || {};
   const routersV2 = Object.fromEntries(chosen.map((g) => [g.key, st.pick[g.key]]));
-  // Display fields carry over from the starting config. readRpc only as an absolute URL: the game
-  // webserver's "rpc" is a same-site proxy that a static host does not have.
+  // Display fields: the inputs (filled from the starting config), else the page's chain list.
+  // readRpc only as an absolute URL: the game webserver's "rpc" is a same-site proxy that a static
+  // host does not have.
   const str = (v) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
   const url = (v) => (str(v) && HTTP_URL.test(v.trim()) ? v.trim() : undefined);
-  const config = { chainId: st.w.chainId, chainName: str(b.chainName) || chain?.name, nativeSymbol: str(b.nativeSymbol) || chain?.symbol,
-    explorerUrl: url(b.explorerUrl) || chain?.explorer, rpcUrl: rpc, readRpc: url(b.readRpc), routersV2, tokens };
+  const config = { chainId: st.w.chainId, chainName: str($("chainNameInput").value) || chain?.name, nativeSymbol: str($("nativeSymbolInput").value) || chain?.symbol,
+    explorerUrl: url($("explorerInput").value) || chain?.explorer, rpcUrl: rpc, readRpc: url(b.readRpc), routersV2, tokens };
   for (const k of Object.keys(config)) if (config[k] === undefined) delete config[k];
   $("configOut").value = JSON.stringify(config, null, 2);
   $("gameConfigOut").value = JSON.stringify(config);
@@ -395,6 +424,7 @@ $("tokens").onchange = (e) => {
   output();
 };
 $("rpcInput").oninput = output;
+for (const id of ["chainNameInput", "nativeSymbolInput", "explorerInput"]) $(id).oninput = output;
 
 $("routerAddBtn").onclick = async () => {
   const a = $("routerInput").value.trim();

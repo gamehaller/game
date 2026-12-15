@@ -51,6 +51,47 @@
       rpcs: ["https://data-seed-prebsc-1-s1.bnbchain.org:8545", "https://bsc-testnet-rpc.publicnode.com"] },
     31337: { name: "Anvil", symbol: "ETH", rpc: "" },
   };
+  // Which chain an RPC URL serves, asked the way the game page will (a browser fetch, so a node
+  // without CORS fails here too). Cached per URL: { chainId } or { error }.
+  const rpcChecks = new Map();
+  function rpcChainId(url) {
+    if (!rpcChecks.has(url)) {
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 8000);
+      rpcChecks.set(url, fetch(url, { method: "POST", headers: { "content-type": "application/json" }, signal: ctl.signal,
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }) })
+        .then((r) => r.json()).then((j) => (j && j.result ? { chainId: Number(j.result) } : { error: j?.error?.message || "没有回传 chain id" }))
+        .catch((e) => ({ error: e.name === "AbortError" ? "逾时" : "浏览器连不上（网址错误，或节点不允许跨网域调用）" }))
+        .finally(() => clearTimeout(timer)));
+    }
+    return rpcChecks.get(url);
+  }
+  // A problem with rpc for chainId, as one sentence (null when it serves that chain).
+  function rpcProblem(res, chainId) {
+    if (res.error) return `这个 RPC 无法使用：${res.error}。游戏页的游戏钱包也会连不上，请换一个。`;
+    if (res.chainId !== Number(chainId)) {
+      const c = CHAINS[res.chainId];
+      return `这个 RPC 是 chain ${res.chainId}${c ? `（${c.name}）` : ""}，不是 chain ${Number(chainId)}：游戏页会读不到合约。请换成 chain ${Number(chainId)} 的 RPC。`;
+    }
+    return null;
+  }
+  // Shows under an RPC field whether it serves chainId; reruns on every edit (call the returned
+  // function after setting the value from script).
+  function watchRpc(input, chainId, el) {
+    let seq = 0;
+    const run = async () => {
+      const url = input.value.trim(), my = ++seq;
+      if (!/^https?:\/\//.test(url)) { el.textContent = ""; el.className = "hint"; return; }
+      el.textContent = "正在确认这个 RPC 是哪条链…"; el.className = "hint";
+      const res = await rpcChainId(url);
+      if (my !== seq) return;
+      const bad = rpcProblem(res, chainId);
+      el.textContent = bad || `✓ 这个 RPC 是 chain ${Number(chainId)}`;
+      el.className = bad ? "banner err" : "hint ok";
+    };
+    input.addEventListener("input", run);
+    run();
+    return run;  // for a value set by script (no input event)
+  }
   // The public-RPC choices under an RPC field: clicking one fills the input (and fires input);
   // Chainlist lists the rest for any chain id (pick one whose browser access works).
   function rpcPicks(el, chainId, input) {
@@ -576,7 +617,7 @@
   });
 
   window.GameOps = {
-    NATIVE, GAMES, OFFERED, CHAINS, rpcPicks, KNOWN_FACTORIES, OLDER_FACTORIES, BATTLE_LIMITS, DRAW_LIMITS, BLACKJACK_LIMITS,
+    NATIVE, GAMES, OFFERED, CHAINS, rpcPicks, rpcChainId, rpcProblem, watchRpc, KNOWN_FACTORIES, OLDER_FACTORIES, BATTLE_LIMITS, DRAW_LIMITS, BLACKJACK_LIMITS,
     FACTORY_ABI, ROUTER_ABI, COMMON_ABI, ACCESS_ABI, ACCESS_DENYLIST, ACCESS_ALLOWLIST, BATTLE_ABI, DRAW_ABI, BLACKJACK_ABI, FRUIT_ABI, ZJH_ABI, FRUIT_MAX_MULTIPLIER, ABI_BY_TYPE, ODDS_ABI, ERC20_ABI, ERR_IFACE,
     lsGet, lsSet, esc, short, gameByKey, gameByKind, nativeSymbol, errMsg,
     loadBytecode, implNameOf, verifyFactory, findImpl, implKey, detectGame, tokenInfo, fmt, parseAmount,
