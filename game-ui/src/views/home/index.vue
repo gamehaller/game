@@ -104,7 +104,7 @@ import {useI18n} from 'vue-i18n';
 import {useRouter} from 'vue-router';
 import {show_popup} from '@/pop_components';
 import {loadPng} from '@/utils';
-import {isRuntimeGameAvailable} from '@/web3/runtimeConfig';
+import {isHallBuild, isRuntimeGameAvailable} from '@/web3/runtimeConfig';
 import GameHeaderMenu from '@/components/GameHeaderMenu/index.vue';
 
 const {t, locale} = useI18n({useScope: 'global'});
@@ -139,6 +139,7 @@ function routeNameOf(game: { key: string; route?: string }): string {
   return game.route ?? game.key;
 }
 
+// 【补充说明】通用包（build:hall）只列 config.json 里有部署的游戏；自家包保留「暂未开放」的预告卡片。
 const games = ([
   {
     key: 'rockPaperScissors',
@@ -228,7 +229,7 @@ const games = ([
   if (!game.available) return game;
   const key = router.resolve({ name: routeNameOf(game) }).meta.gameRouter;
   return { ...game, available: !key || isRuntimeGameAvailable(key) };
-});
+}).filter(game => !isHallBuild || game.available);
 
 function enterGame(game: (typeof games)[number]) {
   if (game.available) {
