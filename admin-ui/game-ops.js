@@ -324,6 +324,7 @@
 
   function errMsg(e) {
     if (e?.code === "ACTION_REJECTED" || e?.code === 4001 || e?.info?.error?.code === 4001) return "已在钱包取消。";
+    console.warn("errMsg", e); // the whole error (ethers keeps the wallet's reply in e.info / e.error) for ?debug=1
     let rev = e?.revert;
     if (!rev) {
       const data = e?.data || e?.info?.error?.data || e?.error?.data;

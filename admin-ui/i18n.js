@@ -7,7 +7,9 @@
 // Load after i18n-dict.js, before the page's own scripts.
 // ?debug=1 loads eruda (eruda.js, MIT, https://github.com/liriliri/eruda), an on-page console
 // (Console / Network / Elements) for wallet in-app browsers that have no devtools. It stays on
-// for the tab's later pages; ?debug=0 turns it off.
+// for the tab's later pages; ?debug=0 turns it off. Console output and errors from before eruda
+// is ready are kept and replayed, and every wallet call (window.ethereum.request) is logged with
+// its reply: the wallet's own RPC traffic never shows in the Network tab.
 (function () {
   let on = false;
   try {
@@ -16,9 +18,41 @@
     on = sessionStorage.getItem("gameops_debug") === "1";
   } catch {}
   if (!on) return;
+  const early = [], orig = {};
+  for (const m of ["log", "info", "warn", "error", "debug"]) {
+    orig[m] = console[m];
+    console[m] = (...a) => { early.push([m, a]); orig[m].apply(console, a); };
+  }
+  const onErr = (ev) => console.error("uncaught", ev.error || ev.reason || ev.message);
+  addEventListener("error", onErr);
+  addEventListener("unhandledrejection", onErr);
+
+  let seq = 0;
+  const wrap = () => {
+    const eth = window.ethereum;
+    if (!eth?.request || eth.request.__gameopsDebug) return;
+    const req = eth.request.bind(eth);
+    const logged = async (args) => {
+      const n = ++seq;
+      console.log(`wallet #${n} →`, args?.method, args?.params);
+      try { const r = await req(args); console.log(`wallet #${n} ←`, args?.method, r); return r; }
+      catch (e) { console.error(`wallet #${n} ✗`, args?.method, e); throw e; }
+    };
+    logged.__gameopsDebug = true;
+    try { eth.request = logged; } catch (e) { console.warn("cannot log wallet calls (provider is read-only)", e); }
+  };
+  wrap();
+  addEventListener("ethereum#initialized", wrap);
+  addEventListener("load", wrap);
+
   const s = document.createElement("script");
   s.src = new URL("eruda.js", document.currentScript.src).href;
-  s.onload = () => window.eruda.init();
+  s.onload = () => {
+    for (const m in orig) console[m] = orig[m];
+    window.eruda.init();
+    for (const [m, a] of early) console[m](...a); // eruda hooks console in init(): replay into it
+    wrap();
+  };
   document.head.appendChild(s);
 })();
 
