@@ -9,7 +9,7 @@
 <link rel="icon" type="image/png" href="gh-favicon.png" />
 <!-- One-click deployment of V2 games through GameFactory (SPEC.md §5, §7.2). Static page:
      everything goes through the connected wallet; no webserver, no config.json needed. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'none'" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'none'" />
 <link rel="stylesheet" href="game-ops.css" />
 <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js" integrity="sha384-6Zl0Pc8zjSz8KvmNeXRvUQgY4ryFb+BwDvKCmLYcBME0joAaru491tQgi9B7zsMM" crossorigin="anonymous"></script>
 <script src="i18n-dict.js"></script>
@@ -181,8 +181,8 @@ async function connect() {
 }
 
 async function loadHashInfo() {
-  try {
-    const p = st.w.provider;
+  // 钱包的节点偶尔回 ethers 看不懂的错误（could not coalesce error），读失败就改用上面填的公开 RPC 再试。
+  const read = async p => {
     const [win, latest] = await Promise.all([G.hashWindow(p), p.getBlock("latest")]);
     let mins = "";
     const back = Math.min(100, latest.number);
@@ -191,8 +191,21 @@ async function loadHashInfo() {
       const bt = (latest.timestamp - old.timestamp) / back;
       if (bt > 0) mins = `，出块约 ${bt.toFixed(bt < 1 ? 2 : 1)} 秒，约 ${Math.round(win * bt / 60)} 分钟`;
     }
-    $("hashInfo").textContent = `区块 hash 可回查 ${win} 个区块${win === 8191 ? "（EIP-2935）" : ""}${mins}。开奖类锁定后要在这段时间内开奖，否则该局流局、全部判输。`;
-  } catch (e) { $("hashInfo").textContent = "读取失败：" + G.errMsg(e); }
+    return `区块 hash 可回查 ${win} 个区块${win === 8191 ? "（EIP-2935）" : ""}${mins}。开奖类锁定后要在这段时间内开奖，否则该局流局、全部判输。`;
+  };
+  let err;
+  for (const mk of [() => st.w.provider, () => st.w.provider, publicProvider]) {
+    const p = mk();
+    if (!p) continue;
+    try { $("hashInfo").textContent = await read(p); return; } catch (e) { err = e; }
+  }
+  $("hashInfo").textContent = "暂时读不到（钱包的节点和公开 RPC 都没有回应，重新整理页面再试）：" + G.errMsg(err);
+}
+
+function publicProvider() {
+  const url = $("rpcInput").value.trim();
+  if (!/^https?:\/\//.test(url)) return null;
+  return new ethers.JsonRpcProvider(url, Number(st.w.chainId), { staticNetwork: true });
 }
 
 // ===================== factory =====================

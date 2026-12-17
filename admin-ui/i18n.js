@@ -5,6 +5,23 @@
 // panes, toasts) is translated as it appears (MutationObserver). Longest pieces go first, so
 // text assembled from several pieces and runtime values (numbers, addresses) still translates.
 // Load after i18n-dict.js, before the page's own scripts.
+// ?debug=1 loads eruda (eruda.js, MIT, https://github.com/liriliri/eruda), an on-page console
+// (Console / Network / Elements) for wallet in-app browsers that have no devtools. It stays on
+// for the tab's later pages; ?debug=0 turns it off.
+(function () {
+  let on = false;
+  try {
+    const q = new URLSearchParams(location.search).get("debug");
+    if (q === "1" || q === "0") sessionStorage.setItem("gameops_debug", q);
+    on = sessionStorage.getItem("gameops_debug") === "1";
+  } catch {}
+  if (!on) return;
+  const s = document.createElement("script");
+  s.src = new URL("eruda.js", document.currentScript.src).href;
+  s.onload = () => window.eruda.init();
+  document.head.appendChild(s);
+})();
+
 (function () {
   "use strict";
   const KEY = "gameops_lang";

@@ -829,5 +829,6 @@
  "链名称": "Chain name",
  "原生币符号": "Native coin symbol",
  "区块浏览器网址": "Block explorer URL",
- "自架游戏页用的公开 RPC 与显示名称": "Public RPC and display names for your game pages"
+ "自架游戏页用的公开 RPC 与显示名称": "Public RPC and display names for your game pages",
+ "暂时读不到（钱包的节点和公开 RPC 都没有回应，重新整理页面再试）：": "Couldn't read it right now (neither the wallet's node nor the public RPC answered; reload the page to retry): "
 }
