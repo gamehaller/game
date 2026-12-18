@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@metamask/sdk": "0.31.4",
+    "@yingzhixiaoyi/native-bridge": "0.0.1",
     "@yingzhixiaoyi/shared": "^0.1.0",
     "@yingzhixiaoyi/style-base": "^0.0.1",
     "@yingzhixiaoyi/ui": "0.0.1",

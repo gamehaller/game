@@ -1,13 +1,13 @@
 <template>
   <section class="niu-game-screen">
     <header class="flex shrink-0 items-center justify-between px-4 pb-3 pt-4">
-      <button class="niu-game-icon-button h-11 w-11" type="button" :aria-label="t('返回游戏大厅')" @click="router.push({ name: 'home' })"><span class="i-mdi:chevron-left h-6 w-6" aria-hidden="true" /></button>
+      <button class="niu-game-icon-button" type="button" :aria-label="t('返回游戏大厅')" @click="router.push({ name: 'home' })"><span class="i-mdi:chevron-left h-6 w-6" aria-hidden="true" /></button>
       <!-- 用途：简化水果机页头；内容：只展示游戏名称 -->
       <h1 v-if="kind === 'fruit'" class="m-0 text-5 font-900 text-#f7e4b9">{{ t(game.definition.title) }}</h1>
       <!-- 用途：保留动物游戏原有页头；内容：街机副标题和游戏名称 -->
       <div v-else class="text-center"><div class="text-[.55rem] tracking-[.25em] text-#c9ad71">{{ t('怀旧街机') }}</div><h1 class="m-0 mt-1 text-5 font-900 text-#f7e4b9">{{ t(game.definition.title) }}</h1></div>
       <div class="flex">
-        <GameHeaderMenu :muted="game.sound.muted" trigger-class="niu-game-icon-button h-11 w-11" @toggle-mute="game.toggleMute" @rules="openRules" />
+        <GameHeaderMenu :muted="game.sound.muted" trigger-class="niu-game-icon-button" @toggle-mute="game.toggleMute" @rules="openRules" />
       </div>
     </header>
     <div class="page-scroll px-3 pb-8 [&>*]:shrink-0 [&>*+*]:mt-4">

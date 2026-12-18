@@ -1,8 +1,9 @@
 import { computed } from 'vue';
+import { isCompanyApp } from '@yingzhixiaoyi/native-bridge';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { show_popup } from '@/pop_components';
-import { loadPng } from '@/utils';
+import { copy, loadPng } from '@/utils';
 
 /**
  * 【补充说明】分享三件事（合作平台 / 复制地址 / 系统分享）抽出来共用。
@@ -52,24 +53,6 @@ export function useGameShare() {
   });
   const shareDescription = computed(() => t(currentShareMetadata.value.description));
 
-  /** 在安全上下文剪贴板不可用时，回退到浏览器复制命令。 */
-  async function copyText(value: string) {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(value);
-      return;
-    }
-    const field = document.createElement('textarea');
-    field.value = value;
-    field.setAttribute('readonly', '');
-    field.style.position = 'fixed';
-    field.style.opacity = '0';
-    document.body.append(field);
-    field.select();
-    const copied = document.execCommand('copy');
-    field.remove();
-    if (!copied) throw new Error('无法复制游戏链接');
-  }
-
   /** 用应用现有轻提示反馈分享结果。 */
   function notify(message: string) {
     void show_popup('toastNotice', {
@@ -84,13 +67,9 @@ export function useGameShare() {
     });
   }
 
-  async function copyGameAddress() {
-    try {
-      await copyText(window.location.href);
-      notify(t('游戏链接已复制'));
-    } catch {
-      notify(t('分享失败，请重试'));
-    }
+  /** 公司 App 内走原生剪贴板，其余用网页剪贴板；成功与失败提示都由 utils/copy 处理。 */
+  function copyGameAddress() {
+    copy(window.location.href, { message: '游戏链接已复制' });
   }
 
   /** 跳到合作平台的通用游戏分享页；平台根地址按 Vite 构建环境配置。 */
@@ -102,6 +81,11 @@ export function useGameShare() {
         return;
       }
       const destination = new URL(`${baseUrl.replace(/\/+$/, '')}/share/game`);
+      // 公司 App 内打开时要告诉合作平台别拦截这次跳转，并隐藏其页首（App 自带导航栏）。
+      if (isCompanyApp()) {
+        destination.searchParams.set('isIntercept', 'false');
+        destination.searchParams.set('no_header', '1');
+      }
       if (import.meta.env.DEV || import.meta.env.MODE === 'pre') {
         destination.searchParams.set('showVConsole', 'true');
       }
@@ -109,7 +93,8 @@ export function useGameShare() {
       destination.searchParams.set('description', shareDescription.value);
       destination.searchParams.set('image', currentShareMetadata.value.image);
       destination.searchParams.set('url', window.location.href);
-      window.open(destination.toString(), '_blank', 'noopener,noreferrer');
+      // App 内 WebView 常拦掉 window.open（新窗口）；直接在当前页跳转。
+      window.location.href = destination.toString();
     } catch {
       notify(t('分享失败，请重试'));
     }

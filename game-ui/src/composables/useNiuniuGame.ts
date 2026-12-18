@@ -73,6 +73,8 @@ export function useNiuniuGame() {
   let stopped = false;
   let generation = 0;
   let polling = false;
+  /** 轮询期间又被要求重读（多半是切代币）：等这一轮结束立刻补跑，否则额度会停在旧代币。 */
+  let pendingPoll = false;
   let lastPollAt = 0;
   let lastLimitsAt = 0;
   let pollTimer: number | undefined;
@@ -144,8 +146,15 @@ export function useNiuniuGame() {
     void shadow.pump();
   }
 
+  /**
+   * 【补充说明】最近一局的局号：结算后 `activeRoundOf` 立刻归 0，但画面要把翻开的牌与结果留着。
+   * 使用说明：游戏钱包通常下一个区块就结算，不留的话牌一翻开一两秒就变回背面，玩家来不及看。
+   *   留到玩家开下一局（activeRoundOf 换成新局号）或换代币 / 换帐号为止；重新整理页面后不再显示上一局。
+   */
+  let lastRoundId = '';
+
   async function poll(force = false): Promise<void> {
-    if (polling || stopped) return;
+    if (polling || stopped) { pendingPoll ||= !stopped; return; }
     polling = true;
     lastPollAt = Date.now();
     const version = generation;
@@ -157,22 +166,38 @@ export function useNiuniuGame() {
       const game = getNiuniuGame(reader);
       const active: ethers.BigNumber = owner ? await game.activeRoundOf(owner) : ethers.constants.Zero;
       if (!valid()) return;
-      const id = active.isZero() ? '' : active.toString();
+      const activeId = active.isZero() ? '' : active.toString();
+      if (activeId) lastRoundId = activeId;
+      // 已结算的那一局不会再变，读到一次 Settled 之后就不再重复打 RPC。
+      const keepSettled = !activeId && Boolean(lastRoundId) && state.roundId === lastRoundId && state.table?.phase === NIU_PHASE.Settled;
+      if (keepSettled) {
+        state.blocksLeft = null;
+        state.secondsLeft = null;
+      }
+      const id = activeId || lastRoundId;
       state.roundId = id;
 
-      if (id) {
+      if (keepSettled) {
+        // 牌桌维持原样：上一局的牌与结果继续显示。
+      } else if (id) {
         const [rawTable, rawRound] = await Promise.all([game.getTable(id), game.getRound(id)]);
         if (!valid()) return;
         state.table = normalizeNiuTable(rawTable);
         const round = normalizeNiuRound(rawRound);
         state.round = round;
-        const expiry = await hashExpiry(reader, round.pendingBlock);
-        if (!valid()) return;
-        state.blocksLeft = expiry.blocksLeft;
-        state.secondsLeft = expiry.secondsLeft;
-        if (owner) {
-          rememberNiuniuRoundId(owner, id);
-          enqueueSettle(owner, id);
+        if (activeId) {
+          const expiry = await hashExpiry(reader, round.pendingBlock);
+          if (!valid()) return;
+          state.blocksLeft = expiry.blocksLeft;
+          state.secondsLeft = expiry.secondsLeft;
+          if (owner) {
+            rememberNiuniuRoundId(owner, id);
+            enqueueSettle(owner, id);
+          }
+        } else {
+          // 刚结算完、只是留着给玩家看的那一局：不用再算期限，也不用再排结算。
+          state.blocksLeft = null;
+          state.secondsLeft = null;
         }
       } else {
         state.table = null;
@@ -197,7 +222,10 @@ export function useNiuniuGame() {
       if (valid()) { state.error = ''; state.loading = false; }
     } catch (error) {
       if (valid()) { state.error = resolveNiuniuErrorKey(error); state.loading = false; }
-    } finally { polling = false; }
+    } finally {
+      polling = false;
+      if (pendingPoll && !stopped) { pendingPoll = false; void poll(); }
+    }
   }
 
   async function refreshBalancesAndWithdrawals(owner: string | null, valid: () => boolean): Promise<void> {
@@ -455,6 +483,7 @@ export function useNiuniuGame() {
 
   watch(() => [state.token, account.value] as const, () => {
     generation++;
+    lastRoundId = '';
     state.loading = true;
     state.error = '';
     state.table = null;

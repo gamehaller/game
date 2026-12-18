@@ -1,27 +1,26 @@
 <template>
   <section class="niu-game-screen" @pointerdown.capture="prepareAudio" @keydown.capture="prepareAudio">
     <header class="niu-game-header">
-      <button
-        class="niu-game-back"
-        type="button"
-        :aria-label="t('返回游戏大厅')"
-        @click="router.push({ name: 'home' })"
-      >
-        ‹ {{ t('返回') }}
-      </button>
+      <GameBackButton />
       <div class="text-center">
         <h1 class="m-0 text-5.5 font-900">{{ t(config.title) }}</h1>
       </div>
-      <div class="flex items-center justify-self-end">
-        <GameHeaderMenu :muted="isMuted" settings @toggle-mute="toggleMute" @rules="openRules" @settings="openSettings" />
+      <div class="flex items-center justify-self-end space-x-2">
+        <button class="niu-game-icon-button" type="button" :aria-label="t('记录')" aria-haspopup="dialog" @click="openHistory">
+          <span class="i-mdi:history h-5 w-5" aria-hidden="true" />
+        </button>
+        <GameHeaderMenu :muted="isMuted" settings trigger-class="niu-game-icon-button" @toggle-mute="toggleMute" @rules="openRules" @settings="openSettings" />
       </div>
     </header>
 
-    <div class="page-scroll px-4 pb-8">
-      <!-- 【补充说明】期号与倒数并进开奖卡当标题：倒数是这页最常看的数字，不再单独占一个只有一行字的盒子。 -->
-      <section class="niu-game-section p-4">
-        <HouseRoundBar :game="game" variant="header" title="开奖结果" />
-        <div class="niu-contrast result-stage mt-4" :class="{ 'is-drawing': drawing, 'is-revealing': revealing, 'win-go-stage': config.kind === 'winGo', 'k3-stage': config.kind === 'k3', 'stage-idle': !hasStageResult }" :aria-busy="drawing" :style="config.kind === 'k3' ? { backgroundColor: '#0c2948', backgroundImage: `radial-gradient(circle at 50% 42%, rgba(247,201,93,0.16), rgba(7,26,49,0) 62%), linear-gradient(rgba(7,26,49,0.58), rgba(7,26,49,0.8)), url(${k3Panel})` } : undefined">
+    <div class="page-scroll relative min-h-0 flex flex-1 flex-col overflow-y-auto px-4 pb-4">
+      <!--
+        【补充说明】开奖台直接摆在画面上（不再套面板），从顶端排起：提醒、注单出现时，开奖台与玩法区都不会上下跳。
+        期号与倒数是置中的一行，和其他桌面游戏同一套。
+      -->
+      <section class="relative flex justify-center flex-1 flex-col pt-[clamp(.25rem,2vh,1.25rem)]" :aria-label="t('开奖结果')">
+        <HouseRoundBar :game="game" variant="felt" />
+        <div class="niu-contrast result-stage mt-3" :class="{ 'is-drawing': drawing, 'is-revealing': revealing, 'win-go-stage': config.kind === 'winGo', 'k3-stage': config.kind === 'k3', 'stage-idle': !hasStageResult }" :aria-busy="drawing" :style="config.kind === 'k3' ? { backgroundColor: '#0c2948', backgroundImage: `radial-gradient(circle at 50% 42%, rgba(247,201,93,0.16), rgba(7,26,49,0) 62%), linear-gradient(rgba(7,26,49,0.58), rgba(7,26,49,0.8)), url(${k3Panel})` } : undefined">
           <template v-if="config.kind === 'winGo' && (drawing || latestResult !== null)">
             <div class="current-result-block">
               <span>{{ t(drawing ? '开奖中' : '上期开奖结果') }}</span>
@@ -58,101 +57,78 @@
             </div>
           </template>
           <span v-else class="text-3.5 text-#9eafc2">{{ t('选择玩法并开始') }}</span>
+          <!-- 自己这期的输赢压在开奖台下缘，绝对定位不推动版面；奖金由游戏钱包自动领，进度只在记录里看。 -->
+          <span v-if="!drawing && myResult" class="hand-score-pill result-pill" :class="{ 'hand-score-pill--top': myResult.won }" role="status">{{ myResult.text }}</span>
         </div>
       </section>
 
-      <!-- 开奖进度、暂停、流局提醒等只在有事时出现，没事不留空盒子。 -->
+      <!--
+        【补充说明】玩法（幸运数字的颜色 / 数字 / 大小单双、骰宝的大小单双 / 和值 / 特殊玩法）都收进「下注单」抽屉，
+        入口在底栏筹码行的位置；页面只把本期已上链的注列成小标签，没有就整块不显示。
+      -->
+      <section v-if="placedSummary.length" class="mt-4 flex flex-col items-center" :aria-label="t('本局下注')">
+        <span class="felt-print">{{ t('本局下注') }}</span>
+        <div class="mt-2 flex flex-wrap justify-center">
+          <span v-for="bet in placedSummary" :key="bet.id" class="slip-tag">{{ gameLabel(bet.label) }} {{ bet.amount }}</span>
+        </div>
+      </section>
+
+      <!-- 开奖进度、暂停、流局提醒等只在有事时出现；放在玩法区下方，出现或消失都不推动开奖台与选项。 -->
       <HouseGameNotices :game="game" class="mt-3" />
-
-      <section class="niu-game-section mt-4 p-4">
-        <div class="flex items-center justify-between">
-          <h2 class="m-0 text-4.5 font-900">{{ t('选择玩法') }}</h2>
-          <span v-if="config.kind === 'winGo' || config.kind === 'k3'" class="text-right text-3 text-#9eafc2">{{ t('一期内可多次下注') }}</span>
-        </div>
-        <HouseGameWallet :game="game" />
-        <div v-if="config.kind === 'winGo'" class="mt-4">
-          <div class="bet-category">
-            <div class="bet-category-title"><strong>{{ t('颜色') }}</strong><button class="category-action" type="button" :disabled="!game.canBet" @click="openWinGoBet('color')">＋ {{ t('继续下注') }}</button></div>
-            <div class="grid grid-cols-3 -m-1 [&>*]:m-1">
-            <button v-for="option in winGoColorOptions" :key="option.value" class="color-option" :class="`color-${option.value}`" type="button" :disabled="!game.canBet" @click="openWinGoBet('color', option.value)">
-              {{ gameLabel(option.label) }}<small>{{ option.odds ? `${option.odds}x` : '—' }}</small>
-            </button>
-            </div>
-            <p class="bet-category-note">{{ t('0号为红紫组合色，5号为绿紫组合色') }}</p>
-            <div v-if="winGoPlacedColorBets.length" class="placed-bet-list">
-              <div v-for="bet in winGoPlacedColorBets" :key="bet.id" class="placed-bet-row"><span>{{ gameLabel(bet.label) }} · {{ bet.odds }}x</span><strong>{{ bet.amount }} {{ unit }}</strong></div>
-            </div>
-            <div v-if="winGoPendingColorBets.length" class="placed-bet-list pending-bet-list">
-              <div v-for="bet in winGoPendingColorBets" :key="bet.id" class="placed-bet-row pending-bet-row"><span>{{ gameLabel(bet.label) }} · {{ bet.odds }}x</span><strong>{{ bet.amount }} {{ unit }}</strong><button class="placed-bet-remove" type="button" :aria-label="t('取消')" @click="removePendingWinGoBet(bet)">×</button></div>
-            </div>
-          </div>
-          <div class="bet-category mt-3">
-            <div class="bet-category-title"><strong>{{ t('幸运数字') }}</strong><button class="category-action" type="button" :disabled="!game.canBet" @click="openWinGoBet('number')">＋ {{ t('继续下注') }}</button></div>
-            <div class="mt-2 grid grid-cols-5 -m-1 [&>*]:m-1 rounded-3 bg-#07182b p-2">
-              <button v-for="option in winGoNumberOptions" :key="option.value" class="number-option" type="button" :disabled="!game.canBet" @click="openWinGoBet('number', option.value)">
-                <img :src="ballImages[Number(option.value)]" :alt="option.value" />
-                <small>{{ option.odds ? `${option.odds}x` : '—' }}</small>
-              </button>
-            </div>
-            <div v-if="winGoPlacedNumberBets.length" class="placed-bet-list">
-              <div v-for="bet in winGoPlacedNumberBets" :key="bet.id" class="placed-bet-row space-x-2"><img class="placed-bet-ball shrink-0" :src="bet.image" :alt="gameLabel(bet.label)" /><span class="placed-bet-info"><span class="placed-bet-label">{{ gameLabel(bet.label) }} · {{ bet.odds }}x</span><strong>{{ bet.amount }} {{ unit }}</strong></span></div>
-            </div>
-            <div v-if="winGoPendingNumberBets.length" class="placed-bet-list pending-bet-list">
-              <div v-for="bet in winGoPendingNumberBets" :key="bet.id" class="placed-bet-row pending-bet-row space-x-2"><img class="placed-bet-ball shrink-0" :src="bet.image" :alt="gameLabel(bet.label)" /><span class="placed-bet-info"><span class="placed-bet-label">{{ gameLabel(bet.label) }} · {{ bet.odds }}x</span><strong>{{ bet.amount }} {{ unit }}</strong></span><button class="placed-bet-remove" type="button" :aria-label="t('取消')" @click="removePendingWinGoBet(bet)">×</button></div>
-            </div>
-          </div>
-          <div class="bet-category mt-3">
-            <div class="bet-category-title"><strong>{{ t('大小单双') }}</strong><button class="category-action" type="button" :disabled="!game.canBet" @click="openWinGoBet('size')">＋ {{ t('继续下注') }}</button></div>
-            <div class="mt-2 grid grid-cols-4 -m-1 [&>*]:m-1">
-              <button v-for="option in winGoSizeOptions" :key="option.value" class="size-option" :class="`size-${option.value}`" type="button" :disabled="!game.canBet" @click="openWinGoBet('size', option.value)">
-                {{ gameLabel(option.label) }}<small>{{ option.odds ? `${option.odds}x` : '—' }}</small>
-              </button>
-            </div>
-            <div v-if="winGoPlacedSizeBets.length" class="placed-bet-list">
-              <div v-for="bet in winGoPlacedSizeBets" :key="bet.id" class="placed-bet-row"><span>{{ gameLabel(bet.label) }} · {{ bet.odds }}x</span><strong>{{ bet.amount }} {{ unit }}</strong></div>
-            </div>
-            <div v-if="winGoPendingSizeBets.length" class="placed-bet-list pending-bet-list">
-              <div v-for="bet in winGoPendingSizeBets" :key="bet.id" class="placed-bet-row pending-bet-row"><span>{{ gameLabel(bet.label) }} · {{ bet.odds }}x</span><strong>{{ bet.amount }} {{ unit }}</strong><button class="placed-bet-remove" type="button" :aria-label="t('取消')" @click="removePendingWinGoBet(bet)">×</button></div>
-            </div>
-          </div>
-          <div class="win-go-total mt-3"><span>{{ t('本局下注') }}</span><strong>{{ winGoTotalBet }} {{ unit }}</strong></div>
-        </div>
-        <div v-else-if="config.kind === 'k3'" class="k3-bet-layout mt-4">
-          <div class="k3-bet-group">
-            <div class="k3-group-heading"><div><strong>{{ t('大小单双') }}</strong></div><button class="category-action" type="button" :disabled="!game.canBet" @click="openK3Bet('quick')">＋ {{ t('继续下注') }}</button></div>
-            <div class="quick-bet-grid">
-              <button v-for="option in k3QuickOptions" :key="option.value" class="quick-bet-option" :class="`quick-${option.value}`" type="button" :disabled="!game.canBet" @click="openK3Bet('quick', option.value)">
-                <strong>{{ gameLabel(option.label) }}</strong><small>{{ option.odds ? `${option.odds}x` : '—' }}</small>
-              </button>
-            </div>
-            <div v-if="k3PlacedByCategory(['quick']).length" class="placed-bet-list"><div v-for="bet in k3PlacedByCategory(['quick'])" :key="bet.id" class="placed-bet-row"><span>{{ gameLabel(bet.label) }} · {{ bet.odds }}x</span><strong>{{ bet.amount }} {{ unit }}</strong></div></div>
-            <div v-if="k3QuickPendingBets.length" class="placed-bet-list pending-bet-list"><div v-for="bet in k3QuickPendingBets" :key="bet.id" class="placed-bet-row pending-bet-row"><span>{{ gameLabel(bet.label) }} · {{ bet.odds }}x</span><strong>{{ bet.amount }} {{ unit }}</strong><button class="placed-bet-remove" type="button" :aria-label="t('取消')" @click="removePendingK3Bet(bet)">×</button></div></div>
-          </div>
-          <div class="k3-bet-group">
-            <div class="k3-group-heading"><div><strong>{{ t('和值') }}</strong><span>{{ t('不同点数对应不同赔率') }}</span></div><button class="category-action" type="button" :disabled="!game.canBet" @click="openK3Bet('sum')">＋ {{ t('继续下注') }}</button></div>
-            <div class="sum-grid"><button v-for="option in k3SumOptions" :key="option.value" class="sum-option" type="button" :disabled="!game.canBet" @click="openK3Bet('sum', option.value)"><strong>{{ gameLabel(option.label) }}</strong><small>{{ option.odds ? `${option.odds}x` : '—' }}</small></button></div>
-            <div v-if="k3PlacedByCategory(['sum']).length" class="placed-bet-list"><div v-for="bet in k3PlacedByCategory(['sum'])" :key="bet.id" class="placed-bet-row"><span>{{ gameLabel(bet.label) }} · {{ bet.odds }}x</span><strong>{{ bet.amount }} {{ unit }}</strong></div></div>
-            <div v-if="k3SumPendingBets.length" class="placed-bet-list pending-bet-list"><div v-for="bet in k3SumPendingBets" :key="bet.id" class="placed-bet-row pending-bet-row"><span>{{ gameLabel(bet.label) }} · {{ bet.odds }}x</span><strong>{{ bet.amount }} {{ unit }}</strong><button class="placed-bet-remove" type="button" :aria-label="t('取消')" @click="removePendingK3Bet(bet)">×</button></div></div>
-          </div>
-          <div v-for="section in k3SpecialSections" :key="section.key" class="k3-bet-group">
-            <div class="k3-group-heading"><div><strong>{{ t(section.title) }}</strong></div><button class="category-action" type="button" :disabled="!game.canBet" @click="openK3Bet(section.key)">＋ {{ t('继续下注') }}</button></div>
-            <div class="combo-grid"><button v-for="option in section.options" :key="option.value" class="combo-option" type="button" :disabled="!game.canBet" @click="openK3Bet(section.key, option.value)"><strong>{{ gameLabel(option.label) }}</strong><small>{{ option.odds ? `${option.odds}x` : '—' }}</small></button></div>
-            <div v-if="k3PlacedByCategory(section.categories).length" class="placed-bet-list"><div v-for="bet in k3PlacedByCategory(section.categories)" :key="bet.id" class="placed-bet-row"><span>{{ gameLabel(bet.label) }} · {{ bet.odds }}x</span><strong>{{ bet.amount }} {{ unit }}</strong></div></div>
-            <div v-if="k3PendingByCategory(section.categories).length" class="placed-bet-list pending-bet-list"><div v-for="bet in k3PendingByCategory(section.categories)" :key="bet.id" class="placed-bet-row pending-bet-row"><span>{{ gameLabel(bet.label) }} · {{ bet.odds }}x</span><strong>{{ bet.amount }} {{ unit }}</strong><button class="placed-bet-remove" type="button" :aria-label="t('取消')" @click="removePendingK3Bet(bet)">×</button></div></div>
-          </div>
-          <div v-if="k3PlacedBets.length" class="k3-placed-note"><span>{{ t('已确认下注') }}</span><strong>{{ k3PlacedTotal }} {{ unit }}</strong></div>
-        </div>
-        <div v-if="pending.length" class="win-go-total mt-3"><span>{{ t('待提交合计') }}</span><strong>{{ sum(pending) }} {{ unit }}</strong></div>
-        <p v-if="slipRisk" class="text-3 text-#c5d0dc">{{ t('最多可拿回') }} {{ formatStake(slipRisk.maxPayout, decimals) }} {{ unit }}</p>
-        <p v-if="slipRisk && slipRisk.worst.sub(slipRisk.total).gt(game.state.liquidity)" class="text-3 text-#f7c95d">{{ t('注单可能超过庄家额度，提交前将试算') }}</p>
-        <button class="niu-button mt-4 w-full" type="button" :disabled="game.state.busy || (game.account ? !pending.length || !game.canBet : false)" @click="handlePrimaryAction">
-          {{ t(game.state.busy ? '处理中' : !game.account ? '连接钱包' : !game.canBet ? '等待下一局' : '确认下注') }}
-        </button>
-      </section>
-
-      <HouseGameHistory :game="game" />
-
+      <!-- 有奖金或暂存款待领时提醒一声，点了打开记录抽屉去领；钱不能藏在抽屉里没人知道。 -->
+      <button v-if="game.claimable.length || game.state.withdrawals.length" class="nt-rail-button mt-3 min-h-11 border-#c69d4f/60 rounded-full px-5 py-3 text-3.5 font-800 text-#f2d58d" type="button" @click="openHistory">
+        {{ t('全部领取') }} ({{ game.claimable.length + game.state.withdrawals.length }})
+      </button>
     </div>
+
+    <!--
+      下注底栏（共用 GameBetBar，select 模式）：上行选「每次加注的金额」，再去点玩法才真正加注；合计是待提交的注单。
+      ⋯ 里可以改成自定义金额（这时没有筹码是选中状态）。
+    -->
+    <GameBetBar
+      mode="select"
+      :chips="betChips"
+      :selected="chipAmount"
+      :amount="sum(pending)"
+      :unit="unit"
+      :tokens="fieldTokens"
+      :token="game.state.token"
+      :token-locked="game.state.busy"
+      @token="token => (game.state.token = token)"
+      :label="t('待提交合计')"
+      :caption="slipRisk ? `${t('最多可拿回')} ${formatStake(slipRisk.maxPayout, decimals)}` : `${t('每次加注')} ${chipAmount}`"
+      :can-clear="pending.length > 0 && !game.state.busy"
+      :locked="!game.canBet || game.state.busy"
+      :more-when-locked="true"
+      hide-more
+      @chip="chip => (chipAmount = chip)"
+      @clear="pending = []"
+      @more="openBetSheet"
+    >
+      <!--
+        筹码、代币与上下限都已在下注单里：底栏筹码行换成下注单入口（左：开下注单；右：待提交合计），也不放 ⋯。
+        高度沿用 top 插槽的筹码行高，切换时底栏不跳。
+      -->
+      <template #top>
+        <button class="slip-bar" type="button" aria-haspopup="dialog" @click="openSlip">
+          <span class="min-w-0 flex-1 text-left leading-4">
+            <strong class="flex items-center text-3.5 text-#f6e7c2">{{ t('下注单') }}<span class="i-mdi:chevron-up ml-0.5 h-4 w-4 text-#f2d58d/70" aria-hidden="true" /></strong>
+            <span class="block truncate text-2.75 text-#8ea3b8">{{ pending.length ? `${pending.length} ${t('笔待提交')}` : placed.length ? `${t('本局下注')} ${winGoTotalBet} ${unit}` : t(config.kind === 'k3' ? '大小单双、和值、特殊玩法' : '颜色、数字、大小单双') }}</span>
+          </span>
+          <span class="ml-2 shrink-0 text-right leading-4">
+            <strong class="block text-4 font-900 tabular-nums text-#f2d58d">{{ sum(pending) }} <span class="text-2.75 text-#f2d58d/65">{{ unit }}</span></strong>
+            <span class="block text-2.75 text-#8ea3b8">{{ t('待提交合计') }}</span>
+          </span>
+        </button>
+      </template>
+      <!-- 没有待提交时，主键改成「选择下注」直接打开下注单。 -->
+      <button v-if="game.account && game.canBet && !game.state.busy && !pending.length" class="bet-bar-primary" type="button" aria-haspopup="dialog" @click="openSlip">
+        {{ primaryLabel }}
+      </button>
+      <button v-else class="bet-bar-primary" type="button" :disabled="game.state.busy || (game.account ? !pending.length || !game.canBet : false)" @click="handlePrimaryAction">
+        {{ primaryLabel }}
+      </button>
+    </GameBetBar>
   </section>
 </template>
 
@@ -160,16 +136,21 @@
 import { computed, ref, watch } from 'vue';
 import { ethers } from 'ethers';
 import { useGameLabel } from '@/composables/useGameLabel';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 import { popupController, show_popup } from '@/pop_components';
+import GameBackButton from '@/components/GameBackButton/index.vue';
 import GameHeaderMenu from '@/components/GameHeaderMenu/index.vue';
 import HouseRoundBar from '@/components/HouseRoundBar/index.vue';
 import HouseGameNotices from '@/components/HouseGameNotices/index.vue';
-import HouseGameWallet from '@/components/HouseGameWallet/index.vue';
+import GameBetBar from '@/components/GameBetBar/index.vue';
 import HouseGameHistory from '@/components/HouseGameHistory/index.vue';
+import WinGoBetSlip from '@/components/WinGoBetSlip/index.vue';
+import K3BetSlip from '@/components/K3BetSlip/index.vue';
 import { useHouseGame } from '@/composables/useHouseGame';
 import { useHouseDraw } from '@/composables/useHouseDraw';
 import { useHouseGameAudio } from '@/composables/useHouseGameAudio';
+import { useGameSheets } from '@/composables/useGameSheets';
+import { useHouseFieldTokens } from '@/composables/useHouseFieldTokens';
 import { diceSlipWorstCase, formatStake, houseSelections } from '@/web3/houseGame/rules';
 import { isForfeitRound } from '@/web3/drawRound';
 import { loadPng } from '@/utils';
@@ -182,7 +163,6 @@ type BetCategory = WinGoCategory | K3Category;
 type SlipLine = DemoOption & { id: string; category: BetCategory; amount: string; image?: string };
 const { t, gameLabel } = useGameLabel();
 const route = useRoute();
-const router = useRouter();
 const game = useHouseGame(() => route.meta.demoKind === 'k3' ? 'dice' : 'lucky');
 const ballImages = Array.from({ length: 10 }, (_, n) => loadPng(String(10366 + n)));
 const diceImages = ['', ...Array.from({ length: 6 }, (_, n) => loadPng(String(10378 + n)))];
@@ -227,6 +207,7 @@ function summarizeBets(bets: SlipLine[]) {
 }
 const decimals = computed(() => game.state.tokenInfo?.decimals ?? 18);
 const unit = computed(() => game.state.tokenInfo?.symbol || game.tokenLabel(game.state.token));
+const stakeDecimals = computed(() => game.state.tokenInfo?.decimals ?? 18);
 const placed = computed<SlipLine[]>(() => game.state.bets.filter(bet => bet.roundId === game.state.round?.id && bet.token.toLowerCase() === game.state.token.toLowerCase()).map(bet => {
   const item = houseSelections(game.state.kind).find(item => game.state.kind === 'dice' ? item.kind === bet.kind && item.number === bet.number : item.pick === bet.pick)!;
   return { id: bet.id, value: item.value, label: item.label, category: categoryFor(item.value), amount: ethers.utils.formatUnits(bet.amount, decimals.value), odds: ethers.BigNumber.from(bet.payout).mul(10000).div(bet.amount).toNumber() / 10000, image: /^\d$/.test(item.value) ? ballImages[Number(item.value)] : undefined };
@@ -247,6 +228,8 @@ const k3PendingByCategory = (categories: K3Category[]) => pending.value.filter(b
 const k3PlacedByCategory = (categories: K3Category[]) => summarizeBets(placed.value.filter(bet => categories.includes(bet.category as K3Category)));
 const k3PlacedTotal = computed(() => sum(placed.value));
 const winGoTotalBet = computed(() => sum([...placed.value, ...pending.value]));
+/** 页面上的小标签：本期已上链的注，同选项合并。 */
+const placedSummary = computed(() => summarizeBets(placed.value));
 const winGoLocked = computed(() => !game.canBet);
 const winGoBettingOpen = computed(() => game.canBet);
 // V2 只有 Open(1) 与 Revealed(2)；虚拟局不走倒数，所以仍算 ready。
@@ -262,6 +245,7 @@ const { displayedRound, drawing, revealing, rollingNumber, rollingDice } = useHo
   () => game.state.kind,
 );
 const latestResult = computed(() => displayedRound.value ? game.state.kind === 'dice' ? displayedRound.value.dice.reduce((sum, n) => sum + n, 0) : displayedRound.value.result : null);
+const myResult = computed(() => game.roundResult(displayedRound.value?.id));
 const recentResults = computed(() => game.state.recent.filter(round => displayedRound.value && BigInt(round.id) < BigInt(displayedRound.value.id)).slice(0, 6).map(round => round.result));
 const latestDice = computed(() => displayedRound.value?.dice || []);
 /** 还没有结果可show时把开奖台收矮，不要留一大块空背景图。 */
@@ -284,31 +268,126 @@ function openRules() {
 function openSettings() {
   void show_popup('houseGameSettings', { props: { game }, ui: { header: { title: t('游戏钱包') } } });
 }
-function openBet(category: BetCategory | 'special', options: DemoOption[], initialValue?: string) {
-  if (!game.canBet) return;
+const betChips = ['10', '50', '100', '200'] as const;
+/** 每次点选项加注的金额：预设一枚 10；在下注设置抽屉里改成自定义金额时，底栏没有筹码是选中状态。 */
+const chipAmount = ref('10');
+const fieldTokens = useHouseFieldTokens(game);
+/**
+ * 【补充说明】点一个选项就加一注「每次加注」的金额；同一选项再点就累加，和原本弹窗里加注的规则一样。
+ * 使用说明：不能下注时直接忽略；金额不合法时不加。
+ */
+function addChip(option: DemoOption) {
+  if (!game.canBet || game.state.busy || !/^\d+(\.\d+)?$/.test(chipAmount.value) || Number(chipAmount.value) <= 0) return;
   prepareAudio();
-  const token = game.state.token;
-  const kind = game.state.kind;
-  const roundId = game.state.round?.id;
-  const account = game.account;
-  void show_popup('winGoBet', {
-    props: { category: category === 'quick' ? 'size' : category === 'sum' ? 'k3-sum' : category === 'streaks' || category === 'different' || category === 'special' ? 'k3-combo' : category,
-      options: options.map(option => ({ ...option, image: category === 'number' ? ballImages[Number(option.value)] : undefined })), currentValue: initialValue, unit: unit.value, decimals: decimals.value, quote: game.quote },
-    ui: { mode: 'center', header: { title: t('选择下注') }, closeButton: { visible: true } },
-    callback: (code, data) => {
-      if (code !== 1 || !data || typeof data !== 'object' || !game.canBet || token !== game.state.token || kind !== game.state.kind || roundId !== game.state.round?.id || account !== game.account) return;
-      const payload = data as { value: string; amount: string };
-      const option = options.find(item => item.value === payload.value);
-      if (!option || !/^\d+(\.\d+)?$/.test(String(payload.amount))) return;
-      const old = pending.value.find(item => item.value === option.value);
-      const amount = ethers.utils.parseUnits(String(payload.amount), decimals.value);
-      if (old) old.amount = ethers.utils.formatUnits(ethers.utils.parseUnits(old.amount, decimals.value).add(amount), decimals.value);
-      else pending.value.push({ ...option, id: option.value, amount: String(payload.amount), category: categoryFor(option.value), image: category === 'number' ? ballImages[Number(option.value)] : undefined });
+  const amount = ethers.utils.parseUnits(chipAmount.value, decimals.value);
+  const old = pending.value.find(item => item.value === option.value);
+  if (old) old.amount = ethers.utils.formatUnits(ethers.utils.parseUnits(old.amount, decimals.value).add(amount), decimals.value);
+  else pending.value.push({ ...option, id: option.value, amount: chipAmount.value, category: categoryFor(option.value), image: categoryFor(option.value) === 'number' ? ballImages[Number(option.value)] : undefined });
+}
+
+const { openBetSheet: showBetSheet, openHistorySheet } = useGameSheets();
+/** 单注上下限、庄家额度：下注设置抽屉与幸运数字的下注单共用。 */
+const limitNotes = computed(() => [
+  !game.limitsReady || game.state.minBet !== '0' ? `${t('单注最低')} ${game.limitsReady ? formatStake(game.state.minBet, stakeDecimals.value) : '—'}` : '',
+  game.limitsReady && game.state.maxBet !== '0' ? `${t('单注最高')} ${formatStake(game.state.maxBet, stakeDecimals.value)}` : '',
+  `${t('庄家可用额度')} ${game.limitsReady ? formatStake(game.state.liquidity, stakeDecimals.value) : '—'}`,
+  t('一期内可多次下注'),
+].filter(Boolean));
+/** 下注设置抽屉：代币、每次加注的自定义金额、单注上下限与庄家额度。 */
+function openBetSheet() {
+  showBetSheet({
+    view: () => ({
+      tokens: fieldTokens.value,
+      selectedToken: game.state.token,
+      account: game.account,
+      amountLabel: t('每次加注'),
+      amount: chipAmount.value,
+      unit: unit.value,
+      caption: pending.value.length ? `${t('待提交合计')} ${sum(pending.value)} ${unit.value}` : undefined,
+      custom: true,
+      customValue: (betChips as readonly string[]).includes(chipAmount.value) ? '' : chipAmount.value,
+      locked: game.state.busy,
+      notes: limitNotes.value,
+    }),
+    update: (patch) => {
+      if (patch.selectedToken !== undefined) game.state.token = patch.selectedToken;
+      if (patch.clear) { chipAmount.value = '10'; return; }
+      if (patch.amount !== undefined) chipAmount.value = patch.amount;
     },
+    connect: () => void game.connect(),
   });
 }
-function openWinGoBet(category: WinGoCategory, initialValue?: string) { openBet(category, category === 'color' ? winGoColorOptions.value : category === 'number' ? winGoNumberOptions.value : winGoSizeOptions.value, initialValue); }
-function openK3Bet(category: K3Category | 'special', initialValue?: string) { openBet(category, category === 'quick' ? k3QuickOptions.value : category === 'sum' ? k3SumOptions.value : category === 'special' ? k3SpecialSections.value[0]!.options : category === 'streaks' ? [...k3PairOptions.value, ...k3TripleOptions.value, ...k3StraightOptions.value] : k3Different3Options.value, initialValue); }
+function openHistory() { openHistorySheet(HouseGameHistory, () => ({ game })); }
+/** 主键文字：没连钱包、不能下注、处理中、有待提交时各有说法；幸运数字没有待提交时引导去开下注单。 */
+const primaryLabel = computed(() => t(game.state.busy ? '处理中' : !game.account ? '连接钱包' : !game.canBet ? '等待下一局' : !pending.value.length ? '选择下注' : '确认下注'));
+/** 下注单共用外框（BetSlipShell）的值与回调；幸运数字与骰宝共用。 */
+function slipShell() {
+  const canConfirm = game.account && game.canBet && !game.state.busy;
+  return {
+    tokens: fieldTokens.value,
+    selectedToken: game.state.token,
+    account: game.account,
+    chips: betChips,
+    chipAmount: chipAmount.value,
+    custom: true,
+    customValue: (betChips as readonly string[]).includes(chipAmount.value) ? '' : chipAmount.value,
+    unit: unit.value,
+    notes: [
+      ...limitNotes.value,
+      slipRisk.value && slipRisk.value.worst.sub(slipRisk.value.total).gt(game.state.liquidity) ? t('注单可能超过庄家额度，提交前将试算') : '',
+    ].filter(Boolean),
+    totalLabel: t('待提交合计'),
+    totalValue: sum(pending.value),
+    totalCaption: slipRisk.value ? `${t('最多可拿回')} ${formatStake(slipRisk.value.maxPayout, decimals.value)}` : `${t('本局下注')} ${winGoTotalBet.value} ${unit.value}`,
+    // 抽屉里的主键就是送出；没有待提交时停用（不必再「选择下注」，人已经在下注单里）。
+    primaryLabel: canConfirm ? t('确认下注') : primaryLabel.value,
+    primaryDisabled: game.state.busy || (game.account ? !pending.value.length || !game.canBet : false),
+    busy: game.state.busy,
+    onChip: (chip: string) => { chipAmount.value = chip; },
+    // 清空输入框就回到预设的 10 筹码，免得「每次加注」变成 0。
+    onAmount: (value: string) => { chipAmount.value = value || '10'; },
+    onToken: (token: string) => { game.state.token = token; },
+    onConnect: () => void game.connect(),
+    onConfirm: () => void confirmFromSlip(),
+  };
+}
+/** 下注单里按「确认下注」：先收起抽屉让玩家看到开奖盘，再送出；连接钱包时抽屉留着。 */
+function confirmFromSlip() {
+  if (game.account && game.canBet && !game.state.busy && pending.value.length) void popupController.closeByName('historySheet');
+  void handlePrimaryAction();
+}
+/**
+ * 【补充说明】打开下注单抽屉：幸运数字用 WinGoBetSlip，骰宝用 K3BetSlip。
+ * 使用说明：弹窗是另一个 app 实例，内容一律经 getter 读页面状态；点选、删除、换筹码与确认都回到页面处理。
+ */
+function openSlip() {
+  if (config.value.kind === 'k3') {
+    openHistorySheet(K3BetSlip, () => ({
+      shell: slipShell(),
+      quickOptions: k3QuickOptions.value,
+      sumOptions: k3SumOptions.value,
+      specialOptions: k3SpecialSections.value[0]!.options,
+      placed: { quick: k3PlacedByCategory(['quick']), sum: k3PlacedByCategory(['sum']), special: k3PlacedByCategory(['streaks', 'different']) },
+      pending: { quick: k3QuickPendingBets.value, sum: k3SumPendingBets.value, special: k3PendingByCategory(['streaks', 'different']) },
+      canBet: game.canBet,
+      onAdd: addChip,
+      onRemove: removePendingK3Bet,
+    }), '下注单');
+    return;
+  }
+  openHistorySheet(WinGoBetSlip, () => ({
+    shell: slipShell(),
+    colorOptions: winGoColorOptions.value,
+    numberOptions: winGoNumberOptions.value,
+    sizeOptions: winGoSizeOptions.value,
+    ballImages,
+    placed: { color: winGoPlacedColorBets.value, number: winGoPlacedNumberBets.value, size: winGoPlacedSizeBets.value },
+    pending: { color: winGoPendingColorBets.value, number: winGoPendingNumberBets.value, size: winGoPendingSizeBets.value },
+    canBet: game.canBet,
+    onAdd: addChip,
+    onRemove: removePendingWinGoBet,
+  }), '下注单');
+}
 function removePendingK3Bet(bet: SlipLine) { if (!game.state.busy) pending.value = pending.value.filter(item => item.id !== bet.id); }
 const removePendingWinGoBet = removePendingK3Bet;
 async function handlePrimaryAction() {
@@ -325,12 +404,17 @@ async function handlePrimaryAction() {
 }
 watch([() => game.state.token, () => game.state.kind, () => game.account, () => game.state.round?.id], () => {
   pending.value = [];
-  void popupController.closeByName('winGoBet', { immediate: true });
 });
 </script>
 
 <style scoped>
-.result-stage { display: flex; min-height: 5.5rem; align-items: center; justify-content: center; border-radius: 1rem; background: radial-gradient(circle, rgb(247 201 93 / 12%), rgb(17 26 38 / 65%)); box-shadow: inset 0 0 0 1px rgb(198 157 79 / 14%), inset 0 -22px 38px rgb(3 12 24 / 32%); }
+.result-pill { bottom: -.75rem; }
+.slip-bar { display: flex; width: 100%; box-sizing: border-box; align-items: center; border: 0; background: transparent; padding: 0; color: inherit; -webkit-tap-highlight-color: transparent; }
+.slip-bar:active { opacity: .75; }
+.slip-tag { margin: .2rem; border: 1px solid rgb(247 201 93 / 25%); border-radius: 999px; background: rgb(247 201 93 / 8%); padding: .125rem .6rem; color: #f2d58d; font-size: .75rem; }
+/* 骰宝台面 overflow: hidden（骰子翻滚不出框），挂在下缘会被切半，改钉在台面上缘。 */
+.k3-stage .result-pill { top: .6rem; bottom: auto; }
+.result-stage { position: relative; display: flex; min-height: 5.5rem; align-items: center; justify-content: center; border-radius: 1rem; background: radial-gradient(circle, rgb(247 201 93 / 12%), rgb(17 26 38 / 65%)); box-shadow: inset 0 0 0 1px rgb(198 157 79 / 14%), inset 0 -22px 38px rgb(3 12 24 / 32%); }
 .result-stage.k3-stage { position: relative; display: grid; min-height: 13rem; grid-template-rows: 1fr auto; align-items: center; justify-items: center; gap: .35rem; overflow: hidden; padding: .9rem .8rem 1rem; background-color: #0a2039; background-position: center; background-size: cover; box-shadow: inset 0 0 0 1px rgb(198 157 79 / 16%), inset 0 -26px 44px rgb(3 12 24 / 42%); }
 .result-stage.k3-stage.is-drawing { animation: none; }
 .result-stage.k3-stage.is-drawing::before { position: absolute; inset: 0; z-index: 0; background: linear-gradient(110deg, transparent 25%, rgb(166 244 255 / 16%) 48%, transparent 70%); content: ''; transform: translateX(-120%); animation: dice-light-sweep 1.25s ease-in-out infinite; }
@@ -378,67 +462,7 @@ watch([() => game.state.token, () => game.state.kind, () => game.account, () => 
 .demo-option small { display: block; margin-top: .2rem; color: rgb(255 255 255 / 68%); font-size: .8rem; font-weight: 700; }
 .demo-option.selected { border-color: #f7c95d; background: rgb(247 201 93 / 15%); color: #f7c95d; box-shadow: 0 0 0 1px rgb(247 201 93 / 20%); }
 .demo-option:disabled { cursor: not-allowed; opacity: .55; }
-.k3-bet-layout { display: grid; gap: .75rem; }
-.k3-bet-group { border: 1px solid rgb(141 168 199 / 14%); border-radius: .9rem; background: linear-gradient(145deg, rgb(7 24 43 / 94%), rgb(12 41 72 / 70%)); padding: .75rem; }
-.k3-group-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: .65rem; }
-.k3-group-heading > div { display: grid; gap: .16rem; }
-.k3-group-heading strong { color: #f7c95d; font-size: .95rem; }
-.k3-group-heading span { color: rgb(255 255 255 / 42%); font-size: .68rem; }
-.k3-group-heading > small { border-radius: 999px; background: rgb(247 201 93 / 12%); padding: .25rem .5rem; color: #f7c95d; font-size: .68rem; font-weight: 800; }
-.quick-bet-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .45rem; }
-.quick-bet-option { min-height: 3.5rem; border: 1px solid transparent; border-radius: .7rem; color: #fff; font-size: .88rem; font-weight: 800; transition: transform 160ms ease, box-shadow 160ms ease; }
-.quick-bet-option small { display: block; margin-top: .15rem; color: rgb(255 255 255 / 65%); font-size: .67rem; }
-.sum-option small, .combo-option small { display: block; margin-top: .15rem; color: #e0bd72; font-size: .67rem; }
-.quick-big { background: linear-gradient(160deg, #b78348, #76512f); } .quick-small { background: linear-gradient(160deg, #426c9b, #294a70); }
-.quick-odd { background: linear-gradient(160deg, #88566d, #56384e); } .quick-even { background: linear-gradient(160deg, #477d79, #2a514f); }
-.quick-bet-option.selected, .sum-option.selected { border-color: #ffe28a; box-shadow: 0 0 0 2px rgb(255 226 138 / 22%), 0 8px 16px rgb(0 0 0 / 18%); transform: translateY(-1px); }
-.sum-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .38rem; }
-.sum-option, .combo-option { min-height: 3.1rem; border: 1px solid rgb(141 168 199 / 22%); border-radius: .55rem; background: #07182b; color: #f8f0de; }
-.sum-option strong, .combo-option strong { color: rgb(255 255 255 / 88%); font-size: .95rem; }
-.sum-option.selected strong, .combo-option.selected strong { color: #ffe28a; }
-.combo-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .38rem; }
-.combo-option:disabled { cursor: not-allowed; opacity: .55; }
-.k3-placed-note { display: flex; align-items: center; justify-content: space-between; border: 1px solid rgb(112 214 163 / 22%); border-radius: .7rem; background: rgb(112 214 163 / 7%); padding: .65rem .75rem; color: rgb(255 255 255 / 62%); font-size: .78rem; }
-.k3-placed-note strong { color: #70d6a3; }
-.color-option, .size-option { min-height: 3rem; border: 1px solid transparent; border-radius: 999px; color: #fff; font-size: 1.05rem; font-weight: 900; text-shadow: 0 1px 2px rgb(0 0 0 / 25%); }
-.color-option small, .size-option small { display: block; margin-top: .15rem; font-size: .8rem; font-weight: 700; opacity: .9; }
-.color-red { background: #d45658; } .color-green { background: #45b277; } .color-violet { background: #b476e3; }
-.size-big { background: linear-gradient(180deg, #ffde78, #ffc25c); color: #713831; } .size-small { background: linear-gradient(180deg, #8bbaff, #6da7f4); }
-.size-odd { background: linear-gradient(180deg, #ef8f8f, #d85d68); } .size-even { background: linear-gradient(180deg, #8bd4ba, #45b277); }
-.color-option.selected, .size-option.selected { border-color: #fde170; box-shadow: 0 0 0 2px rgb(253 225 112 / 35%); transform: translateY(-1px); }
-.number-option { display: grid; min-width: 0; place-items: center; row-gap: .2rem; border: 1px solid transparent; border-radius: .5rem; background: transparent; padding: .15rem 0 .35rem; }
-.number-option img { width: 100%; max-width: 3.4rem; transition: transform 180ms ease, filter 180ms ease; }
-.number-option small { margin-top: 0; color: rgb(255 255 255 / 72%); font-size: .8rem; font-weight: 700; line-height: 1; }
-.number-option.selected { border-color: #fde170; background: rgb(253 225 112 / 15%); }
-.number-option.selected img { transform: scale(1.08); filter: drop-shadow(0 0 8px rgb(253 225 112 / 65%)); }
-.number-option:disabled, .color-option:disabled, .size-option:disabled { cursor: not-allowed; opacity: .58; }
 .bet-panel { border: 1px solid rgb(247 201 93 / 25%); border-radius: .75rem; background: rgb(247 201 93 / 5%); padding: .75rem; }
-.bet-category { border-radius: .75rem; background: rgb(17 26 38 / 72%); padding: .7rem; }
-.bet-category-title { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .6rem; color: #f7c95d; font-size: .95rem; }
-.bet-category-title span { color: rgb(255 255 255 / 42%); font-size: .7rem; font-weight: 400; }
-.category-action { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; white-space: nowrap; border: 0; border-radius: 999px; background: rgb(247 201 93 / 12%); color: #f7c95d; font-size: .72rem; padding: .35rem .6rem; }
-.category-action:disabled { cursor: not-allowed; opacity: .5; }
-.bet-category-note { margin: .45rem 0 0; color: rgb(255 255 255 / 42%); font-size: .7rem; }
-.placed-bet-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem; margin-top: .55rem; container-type: inline-size; }
-.placed-bet-row { display: flex; align-items: center; justify-content: space-between; gap: .35rem; min-height: 1.8rem; border: 1px solid rgb(247 201 93 / 18%); border-radius: .5rem; background: linear-gradient(90deg, rgb(247 201 93 / 10%), rgb(17 26 38 / 80%)); padding: .25rem .35rem .25rem .45rem; color: rgb(255 255 255 / 78%); font-size: .7rem; }
-.placed-bet-row strong { color: #f7c95d; white-space: nowrap; font-size: .7rem; }
-.placed-bet-row strong small { color: rgb(255 255 255 / 60%); font-size: .65rem; }
-.pending-bet-row { border-style: dashed; border-color: rgb(247 201 93 / 45%); }
-.placed-bet-remove { display: grid; width: 1.2rem; height: 1.2rem; flex: 0 0 auto; place-items: center; border: 0; border-radius: 50%; background: rgb(255 255 255 / 10%); color: rgb(255 255 255 / 62%); font-size: .95rem; line-height: 1; }
-.placed-bet-remove:hover { background: rgb(239 123 123 / 22%); color: #ef7b7b; }
-.placed-bet-ball { width: 1.65rem; height: 1.65rem; object-fit: contain; }
-/* 球图与文字的间距交给 space-x-2，避免再叠一层 column-gap。 */
-.placed-bet-row:has(.placed-bet-ball) { column-gap: 0; }
-.placed-bet-info { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; justify-content: space-between; gap: .35rem; }
-.placed-bet-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 【补充说明】幸运数字注单含球图，两列卡片在窄屏放不下一行：玩法与金额改为上下两行，球图加大到两行高并竖向居中。 */
-@container (max-width: 360px) {
-  .placed-bet-info { flex-direction: column; align-items: flex-start; justify-content: center; gap: .1rem; }
-  .placed-bet-ball { width: 2.15rem; height: 2.15rem; }
-}
-.win-go-total { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid rgb(255 255 255 / 8%); padding: .7rem .2rem 0; color: rgb(255 255 255 / 58%); font-size: .8rem; }
-.win-go-total strong { color: #f7c95d; font-size: 1rem; }
-.quick-bet-option:disabled, .sum-option:disabled { cursor: not-allowed; opacity: .55; }
 @keyframes stage-breathe { from { transform: scale(.992); } to { transform: scale(1.008); } }
 @keyframes ball-roll { 0% { transform: translateY(0) rotate(-18deg) scale(.9); } 50% { transform: translateY(-.7rem) rotate(18deg) scale(1.05); } 100% { transform: translateY(0) rotate(-18deg) scale(.9); } }
 @keyframes ball-land { 0% { transform: translateY(-1.5rem) scale(.75); opacity: .4; } 55% { transform: translateY(.2rem) scale(1.12); opacity: 1; } 80% { transform: translateY(-.15rem) scale(.98); } 100% { transform: translateY(0) scale(1); } }

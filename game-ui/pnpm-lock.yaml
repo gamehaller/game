@@ -11,6 +11,9 @@ importers:
       '@metamask/sdk':
         specifier: 0.31.4
         version: 0.31.4(bufferutil@4.1.0)(utf-8-validate@5.0.10)
+      '@yingzhixiaoyi/native-bridge':
+        specifier: 0.0.1
+        version: 0.0.1
       '@yingzhixiaoyi/shared':
         specifier: ^0.1.0
         version: 0.1.0
@@ -882,6 +885,12 @@ packages:
         optional: true
       vue:
         optional: true
+
+  '@yingzhixiaoyi/browser-utils@0.0.1':
+    resolution: {integrity: sha512-x9xXKy/zoEDhXQbEbCrwJtavjHML5Ch9el1ekYu7QMdYParDe6YXXYDaA6yVD2pN+kUfLjoYKaSdFTX+udTs0w==}
+
+  '@yingzhixiaoyi/native-bridge@0.0.1':
+    resolution: {integrity: sha512-at7tNWX/repSvtVPZchKNLL7nQ4mSXLSX2qccZLOAXDzdwazXao8lBP4toddhI025CgyTUQlVcNpfa48R2Tp4w==}
 
   '@yingzhixiaoyi/shared@0.1.0':
     resolution: {integrity: sha512-M1bZTYPyEZ+dTvdK5VcHmLqAvPa02mgdVz8ybkRXAUYhkZXE3bOM3N5WJCPrPkbGOtHJRJM6zp/SUyLASaLbGg==}
@@ -3028,6 +3037,12 @@ snapshots:
     optionalDependencies:
       typescript: 5.9.3
       vue: 3.5.24(typescript@5.9.3)
+
+  '@yingzhixiaoyi/browser-utils@0.0.1': {}
+
+  '@yingzhixiaoyi/native-bridge@0.0.1':
+    dependencies:
+      '@yingzhixiaoyi/browser-utils': 0.0.1
 
   '@yingzhixiaoyi/shared@0.1.0': {}
 

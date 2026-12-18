@@ -1,244 +1,198 @@
 <template>
-  <section class="niu-game-screen relative [&_*:focus-visible]:outline-2 [&_*:focus-visible]:outline-#f2d58d [&_*:focus-visible]:outline-offset-2">
-    <!-- 【补充说明】底色沿用大厅的蓝金放射（niu-game-screen），这里只加一层四周暗角，把视线收到牌桌上。 -->
-    <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(130%_80%_at_50%_40%,transparent_36%,rgba(0,0,0,0.5)_100%)]" aria-hidden="true" />
-
+  <!--
+    【补充说明】整个画面就是牌桌：绿绒与蓝色罩染铺满全屏，返回、标题、记录与选单都直接压在桌面上；
+      不再有「页面里放一张牌桌」的外框，底栏贴在桌沿下方。
+  -->
+  <section
+    class="niu-game-screen relative [&_*:focus-visible]:outline-2 [&_*:focus-visible]:outline-#f2d58d [&_*:focus-visible]:outline-offset-2"
+    :style="feltScreenStyle()"
+  >
     <header class="niu-game-header relative">
-      <button class="nt-rail-button justify-self-start px-3 py-2 text-3.5 text-#f2d58d" type="button" :aria-label="t('返回游戏大厅')" @click="router.push({ name: 'home' })">‹ {{ t('返回') }}</button>
+      <GameBackButton />
       <div class="text-center">
         <h1 class="m-0 text-5.5 font-900 tracking-wider text-#f6e7c2 [text-shadow:0_2px_6px_rgba(0,0,0,.6)]">{{ t('九点半') }}</h1>
-        <div class="mx-auto mt-1 h-px w-12 bg-[linear-gradient(90deg,transparent,rgba(224,189,114,0.95),transparent)]" aria-hidden="true" />
       </div>
-      <div class="flex items-center justify-self-end">
-        <GameHeaderMenu :muted="isMuted" settings trigger-class="nt-rail-button h-9 w-9 text-#f2d58d" @toggle-mute="toggleMute" @rules="openRules" @settings="openSettings" />
+      <div class="flex items-center justify-self-end space-x-2">
+        <!-- 记录收进抽屉：牌桌占满画面后，页尾已没有位置放一整块记录面板。 -->
+        <button class="niu-game-icon-button" type="button" :aria-label="t('记录')" aria-haspopup="dialog" @click="openHistory">
+          <span class="i-mdi:history h-5 w-5" aria-hidden="true" />
+        </button>
+        <GameHeaderMenu :muted="isMuted" settings trigger-class="niu-game-icon-button" @toggle-mute="toggleMute" @rules="openRules" @settings="openSettings" />
       </div>
     </header>
-    <div class="relative mx-4 h-px bg-[linear-gradient(90deg,transparent,rgba(198,157,79,0.38),transparent)]" aria-hidden="true" />
 
-    <div class="page-scroll relative px-4 pb-8">
-      <!-- 【补充说明】牌桌：绿绒只当纹理，台面颜色由蓝色罩染决定；金边与暗角出自 nt-table 的 inset 阴影链，内边距必须让开 10px 金线。 -->
-      <section
-        class="nt-table mt-3 px-4 py-5"
-        :style="{ backgroundImage: `linear-gradient(180deg,rgba(13,46,78,.78),rgba(5,22,40,.88)),url(${loadPng('nine_thirty_felt')})`, backgroundSize: 'auto, cover', backgroundPosition: 'center' }"
-        :aria-label="t('九点半')"
-      >
-        <div class="relative flex items-center justify-between">
-          <div class="flex items-center space-x-1.5">
-            <span class="nt-plaque">{{ t('庄家') }}</span>
-            <!-- 【补充说明】点数挂在座位牌旁而不压在牌面上：补牌后牌排变宽，绝对定位的点数在窄屏会盖住最右一张牌。 -->
-            <span v-if="dealerHandPoints !== null" class="hand-score nt-emboss border border-solid rounded-[0.55rem] px-2.5 py-1 text-3.5 font-900 tabular-nums" :class="scoreClass(dealerHandPoints)">{{ pointLabel(dealerHandPoints) }}</span>
-          </div>
-          <div v-if="activeRoundId" class="flex items-center space-x-1.5">
-            <span class="nt-plaque tabular-nums text-#ffe9b0"><span class="absolute h-px w-px overflow-hidden whitespace-nowrap [clip-path:inset(50%)]">{{ t('当前期号') }}</span>#{{ activeRoundId }}</span>
-            <!-- 【补充说明】倒计时读链上截止时间；不进 live region，否则每秒都会被读屏打断。 -->
+    <div class="page-scroll relative min-h-0 flex flex-1 flex-col overflow-y-auto px-4 pb-4">
+      <!-- 【补充说明】桌面区撑满页首与底栏之间；中央区固定 h-38，装得下结果铭牌加注码（或再来一局按钮），换阶段时两手牌的位置不变。 -->
+      <section class="relative flex justify-center flex-1 flex-col pb-2 pt-[clamp(.25rem,3vh,2rem)]" :aria-label="t('九点半')">
+        <!-- 牌局本体从桌面区顶端排起（不垂直置中）：下方的提醒、领取按钮出现或消失时，牌不会跟着上下跳。 -->
+        <div class="relative flex flex-col">
+          <!-- 【补充说明】局号与倒计时置中放在庄家上方；这一行的高度常驻（h-6），开局前是空的，开局时牌才不会被往下推。不进 live region，否则倒计时每秒都会打断读屏。 -->
+          <div class="mb-2 h-6 flex items-center justify-center space-x-2">
+            <span v-if="activeRoundId" class="text-3 tabular-nums text-#e0bd72/70"><span class="absolute h-px w-px overflow-hidden whitespace-nowrap [clip-path:inset(50%)]">{{ t('当前期号') }}</span>#{{ activeRoundId }}</span>
             <span
               v-if="countdown"
               role="timer"
-              class="nt-emboss inline-flex shrink-0 items-center border border-solid rounded-[0.55rem] px-2.5 py-1 text-3 font-800 tabular-nums"
-              :class="countdown.urgent ? 'border-#ef7b7b/60 bg-#3a1515 text-#ff9c9c' : 'border-#c69d4f/55 bg-#0a2340 text-#f0dfae'"
+              class="inline-flex shrink-0 items-center border border-solid rounded-full px-2.5 py-0.5 text-3 font-800 tabular-nums"
+              :class="countdown.urgent ? 'border-#ef7b7b/60 bg-#3a1515/80 text-#ff9c9c' : 'border-#c69d4f/45 bg-#0a2340/70 text-#f0dfae'"
               :aria-label="`${t(countdown.label)} ${countdown.text}`"
             >
               <span class="i-mdi:timer-outline mr-1 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{{ countdown.text }}</span>
             </span>
           </div>
-        </div>
-
-        <div class="relative mt-3 flex min-h-28 items-center justify-center" :aria-label="t('庄家')">
-          <div class="flex flex-wrap items-center justify-center [&>*]:m-1">
-            <GameCard
-              v-for="(code, index) in dealerCards"
-              :key="`dealer-${index}-${code}`"
-              class="h-[clamp(68px,21vw,98px)] w-[clamp(46px,14.5vw,67px)] shrink-0 drop-shadow-[0_8px_16px_rgba(0,0,0,.45)]"
-              :class="{ 'card-dealing': dealingAnimation && code === null, 'card-revealing': code !== null }"
-              :card="code === null ? undefined : toGameCard(code)"
-              :back="code === null"
-              back-design="poker"
-            />
-          </div>
-        </div>
-
-        <div class="relative my-4 flex flex-col items-center justify-center text-center text-3.5">
-          <!-- 【补充说明】只有局势文案进 live region；注码与金额留在外层，避免每次加注都被读一遍。 -->
-          <div class="min-h-10 w-full flex flex-col items-center justify-center" role="status" aria-live="polite">
-            <span v-if="pendingUi && !roundStatus" class="text-4 font-800 text-#f0dfae">{{ t(createAuthorizationComplete ? '开局中等待交易确认' : '下注中等待授权') }}</span>
-            <div v-else-if="(hands && mineResult) || roundStatus?.status === 3 || roundStatus?.status === 4" class="nt-emboss max-w-full border border-solid rounded-[0.7rem] px-4 py-2 text-4.5 font-900" :class="resultChipClass">
-              <span class="block">{{ resultTitle }}</span>
-              <span v-if="resultProfit" class="mt-1 block break-all text-4 tabular-nums">{{ resultProfit }}</span>
-            </div>
-            <!-- 【补充说明】V2 只会出现 Ready(2) 与 Settled(3)：庄家在开局那一笔就入局，没有「等待加入」。 -->
-            <span v-else-if="roundStatus?.status === 2" class="text-4 font-800 text-#f0dfae">{{ t(revealStatusKey) }}</span>
-            <div v-else class="w-full flex items-center justify-center space-x-3">
-              <span class="h-px w-14 bg-[linear-gradient(90deg,transparent,rgba(198,157,79,0.75))]" aria-hidden="true" />
-              <span class="shrink-0 text-3.5 tracking-[0.28em] text-#cfdcea">{{ t('庄') }} VS {{ t('闲') }}</span>
-              <span class="h-px w-14 bg-[linear-gradient(270deg,transparent,rgba(198,157,79,0.75))]" aria-hidden="true" />
-            </div>
+          <!--
+            【补充说明】座位名直接印在绒布上：金色宽字距加两侧短线，像真牌桌印的区位字，而不是一块浮起的按钮。
+            点数不跟在字后面，改成压在牌排下沿的小签（全域 hand-score-pill），座位字才能永远置中。
+          -->
+          <div class="flex items-center justify-center">
+            <span class="felt-print">{{ t('庄家') }}</span>
           </div>
 
-          <!-- 【补充说明】注码落在牌桌中央：筹码只做视觉表达，权威金额始终由下方文字给出。 -->
-          <div v-if="potChips.length && !chipsSwept" class="mt-4 flex flex-col items-center">
-            <div
-              class="relative h-8"
-              :style="{ width: `${CHIP_FAN_SIZE + (potChips.length - 1) * CHIP_FAN_OFFSET}px` }"
-              aria-hidden="true"
-            >
-              <GameChip
-                v-for="(chip, index) in potChips"
-                :key="`pot-${index}-${chip}`"
-                class="absolute top-0 h-8 w-8 drop-shadow-[0_2px_3px_rgba(0,0,0,.4)]"
-                :class="potSweep ? `chip-swept chip-swept--${potSweep}` : 'chip-tossed'"
-                :style="{ left: `${index * CHIP_FAN_OFFSET}px`, zIndex: index, animationDelay: potSweep ? undefined : `${index * 40}ms` }"
-                :value="chip"
+          <div class="relative mt-1 flex min-h-28 items-center justify-center pb-7" :aria-label="t('庄家')">
+            <div class="flex flex-wrap items-center justify-center [&>*]:m-1">
+              <GameCard
+                v-for="(code, index) in dealerCards"
+                :key="`dealer-${index}-${code}`"
+                class="h-[clamp(68px,21vw,98px)] w-[clamp(46px,14.5vw,67px)] shrink-0 drop-shadow-[0_8px_16px_rgba(0,0,0,.45)]"
+                :class="{ 'card-dealing': dealingAnimation && code === null, 'card-revealing': code !== null }"
+                :card="code === null ? undefined : toGameCard(code)"
+                :back="code === null"
+                back-design="poker"
               />
             </div>
-            <span class="mt-2 text-5 font-900 tabular-nums text-#f2d58d [text-shadow:0_2px_10px_rgba(0,0,0,.7)]" :class="potSweep ? `chip-swept chip-swept--${potSweep}` : ''">{{ potLabel }}</span>
+            <!-- 【补充说明】点数签放在牌排正下方（pb-7 先留好位置，翻牌时版面不跳）：不压牌角的点数，也不占宽度，补到五张牌也不会把牌排挤歪；九点半换成金底。 -->
+            <span
+              v-if="dealerHandPoints !== null"
+              class="hand-score-pill"
+              :class="{ 'hand-score-pill--top': dealerHandPoints === 19 }"
+            >{{ pointLabel(dealerHandPoints) }}</span>
           </div>
 
-          <!-- 【补充说明】结算后把开局入口抬到牌桌上：注码收走时下注区还在屏幕外，不该为了再来一局先滚一屏。 -->
-          <div v-if="showReplayButton" class="mt-4 w-full max-w-60">
-            <button
-              class="nt-bet-button min-h-11 px-6 text-3.5"
-              type="button"
-              :disabled="createDisabled"
-              @click="onCreate"
-            >{{ startButtonLabel }}</button>
-          </div>
-        </div>
+          <div class="relative my-2 h-38 flex flex-col items-center justify-center text-center text-3.5">
+            <!-- 【补充说明】只有局势文案进 live region；注码与金额留在外层，避免每次加注都被读一遍。 -->
+            <div class="min-h-10 w-full flex flex-col items-center justify-center" role="status" aria-live="polite">
+              <span v-if="pendingUi && !roundStatus" class="text-4 font-800 text-#f0dfae">{{ t(createAuthorizationComplete ? '开局中等待交易确认' : '下注中等待授权') }}</span>
+              <div v-else-if="(hands && mineResult) || roundStatus?.status === 3 || roundStatus?.status === 4" class="nt-emboss max-w-full border border-solid rounded-[0.7rem] px-4 py-2 text-4.5 font-900" :class="resultChipClass">
+                <span class="block">{{ resultTitle }}</span>
+                <span v-if="resultProfit" class="mt-1 block break-all text-4 tabular-nums">{{ resultProfit }}</span>
+              </div>
+              <!-- 【补充说明】V2 只会出现 Ready(2) 与 Settled(3)：庄家在开局那一笔就入局，没有「等待加入」。 -->
+              <span v-else-if="roundStatus?.status === 2" class="text-4 font-800 text-#f0dfae">{{ t(revealStatusKey) }}</span>
+              <!-- 和座位字同一种印刷样式，三行字读起来是同一张桌面上的。 -->
+              <span v-else class="felt-print felt-print--light">{{ t('庄') }} VS {{ t('闲') }}</span>
+            </div>
 
-        <div class="relative flex min-h-28 items-center justify-center" :aria-label="t('闲家')">
-          <div class="flex flex-wrap items-center justify-center [&>*]:m-1">
-            <GameCard
-              v-for="(code, index) in playerCards"
-              :key="`player-${index}-${code}`"
-              class="h-[clamp(68px,21vw,98px)] w-[clamp(46px,14.5vw,67px)] shrink-0 drop-shadow-[0_8px_16px_rgba(0,0,0,.45)]"
-              :class="{ 'card-dealing': dealingAnimation && code === null, 'card-revealing': code !== null }"
-              :card="code === null ? undefined : toGameCard(code)"
-              :back="code === null"
-              back-design="poker"
-            />
-          </div>
-        </div>
+            <!-- 【补充说明】注码落在牌桌中央：筹码只做视觉表达，权威金额始终由下方文字给出。 -->
+            <div v-if="potChips.length && !chipsSwept" class="mt-4 flex flex-col items-center">
+              <div
+                class="relative h-8"
+                :style="{ width: `${CHIP_FAN_SIZE + (potChips.length - 1) * CHIP_FAN_OFFSET}px` }"
+                aria-hidden="true"
+              >
+                <GameChip
+                  v-for="(chip, index) in potChips"
+                  :key="`pot-${index}-${chip}`"
+                  class="absolute top-0 h-8 w-8 drop-shadow-[0_2px_3px_rgba(0,0,0,.4)]"
+                  :class="potSweep ? `chip-swept chip-swept--${potSweep}` : 'chip-tossed'"
+                  :style="{ left: `${index * CHIP_FAN_OFFSET}px`, zIndex: index, animationDelay: potSweep ? undefined : `${index * 40}ms` }"
+                  :value="chip"
+                />
+              </div>
+              <span class="mt-2 text-5 font-900 tabular-nums text-#f2d58d [text-shadow:0_2px_10px_rgba(0,0,0,.7)]" :class="potSweep ? `chip-swept chip-swept--${potSweep}` : ''">{{ potLabel }}</span>
+            </div>
 
-        <div class="relative mt-3 flex items-center space-x-1.5">
-          <span class="nt-plaque">{{ t('闲家') }}</span>
-          <span v-if="playerHandPoints !== null" class="hand-score nt-emboss border border-solid rounded-[0.55rem] px-2.5 py-1 text-3.5 font-900 tabular-nums" :class="scoreClass(playerHandPoints)">{{ pointLabel(playerHandPoints) }}</span>
+            <!-- 【补充说明】结算后把开局入口抬到牌桌上：注码收走时下注区还在屏幕外，不该为了再来一局先滚一屏。 -->
+            <div v-if="showReplayButton" class="mt-4 w-full max-w-60">
+              <button
+                class="nt-bet-button min-h-11 px-6 text-3.5"
+                type="button"
+                :disabled="createDisabled"
+                @click="onCreate"
+              >{{ startButtonLabel }}</button>
+            </div>
+          </div>
+
+          <div class="relative flex min-h-28 items-center justify-center pb-7" :aria-label="t('闲家')">
+            <div class="flex flex-wrap items-center justify-center [&>*]:m-1">
+              <GameCard
+                v-for="(code, index) in playerCards"
+                :key="`player-${index}-${code}`"
+                class="h-[clamp(68px,21vw,98px)] w-[clamp(46px,14.5vw,67px)] shrink-0 drop-shadow-[0_8px_16px_rgba(0,0,0,.45)]"
+                :class="{ 'card-dealing': dealingAnimation && code === null, 'card-revealing': code !== null }"
+                :card="code === null ? undefined : toGameCard(code)"
+                :back="code === null"
+                back-design="poker"
+              />
+            </div>
+            <!-- 【补充说明】点数签放在牌排正下方（pb-7 先留好位置，翻牌时版面不跳）：不压牌角的点数，也不占宽度，补到五张牌也不会把牌排挤歪；九点半换成金底。 -->
+            <span
+              v-if="playerHandPoints !== null"
+              class="hand-score-pill"
+              :class="{ 'hand-score-pill--top': playerHandPoints === 19 }"
+            >{{ pointLabel(playerHandPoints) }}</span>
+          </div>
+
+          <div class="mt-2.5 flex items-center justify-center">
+            <span class="felt-print">{{ t('闲家') }}</span>
+          </div>
         </div>
       </section>
 
       <!-- 【补充说明】V2 不开牌判输、保证金归庄家、不退款，所以这条提醒必须常驻。 -->
       <div v-if="revealWarning" class="mt-3 border border-solid rounded-3 px-4 py-3 text-3.5" :class="shadowState?.blocked ? 'border-#f0b36a/50 bg-#3a2a12 text-#f0b36a' : 'border-#c69d4f/45 bg-#2a2418 text-#ffe9b0'">
         {{ t('开牌前请勿关闭页面不开牌判输') }}
-        <span v-if="countdown" class="ml-1 font-700 tabular-nums">{{ countdown.text }}</span>
         <span v-if="shadowState?.blocked" class="mt-1 block">{{ t('游戏手续费不足，自动开牌已暂停') }}</span>
       </div>
       <div v-if="notDealtNote" class="mt-3 border border-#c69d4f/45 border-solid rounded-3 bg-#2a2418 px-4 py-3 text-3.5 text-#ffe9b0">{{ notDealtNote }}</div>
       <div v-if="handsVerdictText" class="mt-2 px-4 text-3" :class="handsVerdict === 'mismatch' ? 'text-#ef7b7b' : 'text-#8aa3af'">{{ handsVerdictText }}</div>
 
-      <BetForm
-        class="mt-3"
-        variant="nineThirty"
-        :account="account"
-        :tokens="stakeTokens"
-        :balances="tokenBalanceText"
-        v-model:selected-token="selectedToken"
-        v-model:amount="selectedBet"
-        v-model:chip-counts="chipCounts"
-        :amounts="betAmounts"
-        :locked="formLocked"
-        :start-disabled="createDisabled"
-        :start-loading="actionLoading || paying"
-        :start-label="startButtonLabel"
-        wallet-title="钱包"
-        token-title="下注代币"
-        :show-token-hint="false"
-        :show-start-button="!roundActions.length"
-        :amount-summary="`${selectedBet} ${selectedTokenLabel}`"
-        :amount-unit="selectedTokenLabel"
-        @connect="onConnect()"
-        @start="onCreate"
-      >
-        <!-- 【补充说明】庄家也要拿出同额保证金，所以上限由庄家资金决定；玩家实际付的是保证金。 -->
-        <div v-if="houseLimitText" class="mt-2 text-3 text-#b9c8d8">{{ houseLimitText }}</div>
-        <!-- 【补充说明】名单只挡开局：开牌与领取照常，所以这条只说明为什么不能开局。 -->
-        <div v-if="!playerAllowed" class="mt-2 text-3 text-#f0b36a">{{ t('此账号暂时不能玩这款游戏') }}</div>
-        <div v-if="account && !shadowState" class="mt-2 text-3 text-#f0b36a">{{ t('连接钱包后即可开始游戏') }}</div>
-        <div v-if="roundActions.length || withdrawRows.length" class="mt-3 shrink-0">
-          <div v-if="roundActions.length" class="grid -m-1 [&>*]:m-1" :class="roundActions.length > 1 ? 'grid-cols-2' : 'grid-cols-1'">
-            <button
-              v-for="action in roundActions"
-              :key="action.key"
-              class="min-h-11 text-3.5"
-              :class="action.primary ? 'nt-bet-button' : 'nt-rail-button rounded-full px-5 py-3 font-800 text-#e7dcbe disabled:cursor-not-allowed disabled:opacity-50'"
-              type="button"
-              :disabled="actionLoading || paying"
-              @click="onRoundAction(action.key)"
-            >{{ actionLoading || paying ? t('处理中') : t(action.label) }}</button>
-          </div>
-          <div v-if="withdrawRows.length" class="mt-2 flex flex-col space-y-2">
-            <button
-              v-for="row in withdrawRows"
-              :key="row.token"
-              class="nt-rail-button min-h-11 border-#c69d4f/60 rounded-full px-5 py-3 text-3.5 font-800 text-#f2d58d disabled:cursor-not-allowed disabled:opacity-50"
-              type="button"
-              :disabled="actionLoading || paying"
-              @click="onWithdraw(row.token)"
-            >{{ t('领取') }} {{ row.label }}</button>
-          </div>
-        </div>
-        <p class="mb-0 mt-3 text-3 text-#c5d0dc">{{ t('每人保证金') }} {{ selectedDepositLabel }} · {{ t('结算净额为返还减保证金') }}</p>
-      </BetForm>
+      <!-- 【补充说明】下注设置收进 nineThirtyBet 抽屉；留在页面上的只有会挡住开局、或要玩家去领钱的提醒。 -->
+      <!-- 名单只挡开局：开牌与领取照常，所以这条只说明为什么不能开局。 -->
+      <div v-if="!playerAllowed" class="mt-3 px-1 text-3 text-#f0b36a">{{ t('此账号暂时不能玩这款游戏') }}</div>
+      <div v-if="account && !shadowState" class="mt-3 px-1 text-3 text-#f0b36a">{{ t('连接钱包后即可开始游戏') }}</div>
+      <div v-if="withdrawRows.length" class="mt-3 flex flex-col space-y-2">
+        <button
+          v-for="row in withdrawRows"
+          :key="row.token"
+          class="nt-rail-button min-h-11 border-#c69d4f/60 rounded-full px-5 py-3 text-3.5 font-800 text-#f2d58d disabled:cursor-not-allowed disabled:opacity-50"
+          type="button"
+          :disabled="actionLoading || paying"
+          @click="onWithdraw(row.token)"
+        >{{ t('领取') }} {{ row.label }}</button>
+      </div>
 
-      <section class="nt-panel mt-3 px-4 py-4" :aria-label="t('记录')">
-        <div class="relative flex items-center justify-between">
-          <h2 class="m-0 text-4.5 font-900">{{ t('记录') }}</h2>
-          <span class="text-3 text-#9fb6c9">{{ t('共{count}局', { count: recentRounds.length }) }}</span>
-        </div>
-        <div v-if="recentRounds.length" class="relative mt-3">
-          <!-- 【补充说明】汇总条：净额只在同一代币内相加，代币符号随净额一起显示，混币时不会算出一个假的总数。 -->
-          <div class="flex items-center justify-between border border-solid border-#c69d4f/28 rounded-3 bg-#0a2039 px-3 py-2.5">
-            <div class="min-w-0">
-              <div class="text-3.5 font-800 tabular-nums text-#f0dfae">{{ t('{win}胜{lose}负', recentSummary) }}</div>
-              <div class="mt-1.5 flex items-center space-x-1" aria-hidden="true">
-                <span v-for="item in summaryDots" :key="`dot-${item.round}`" class="h-1.5 w-1.5 rounded-full" :class="item.dotClass" />
-              </div>
-            </div>
-            <div class="shrink-0 pl-2 text-right">
-              <div class="text-3 text-#9fb6c9">{{ t('净盈亏') }}</div>
-              <div class="text-4.5 font-900 tabular-nums" :class="recentSummary.netClass">{{ recentSummary.net }}</div>
-            </div>
-          </div>
-
-          <!-- 【补充说明】记录保留全部局数，超过面板高度后由 DScroller 内部滚动；行间距用 padding，margin 不计入虚拟列表测高。 -->
-          <DScroller class="mt-2" :items="recentRounds" :min-item-size="42">
-            <template #default="{ item }">
-              <div class="pb-1.5">
-                <div
-                  class="flex items-center space-x-1.5 overflow-hidden border border-solid border-#c69d4f/14 rounded-2 bg-#07182b/70 py-2 pr-2.5 text-3"
-                  :title="item.title"
-                >
-                  <span class="h-7 w-0.75 shrink-0 rounded-full" :class="item.barClass" aria-hidden="true" />
-                  <strong class="min-w-9 shrink-0 tabular-nums text-#e7dcbe">#{{ item.round }}</strong>
-                  <span class="min-w-0 flex-1 truncate tabular-nums text-#cfdcea">{{ item.matchup }}</span>
-                  <span v-if="recentTokensMixed" class="shrink-0 text-#8ea3b8">{{ item.tokenLabel }}</span>
-                  <span class="shrink-0 font-800 tabular-nums" :class="item.profitClass">{{ item.profit }}</span>
-                  <span class="min-w-10 shrink-0 text-right text-#8ea3b8">{{ item.when }}</span>
-                  <a
-                    v-if="item.txUrl"
-                    class="h-3.5 w-3.5 shrink-0 text-#c69d4f"
-                    :href="item.txUrl"
-                    :aria-label="t('查看交易')"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  ><span class="i-mdi:open-in-new block h-3.5 w-3.5" aria-hidden="true" /></a>
-                  <span v-else class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                </div>
-              </div>
-            </template>
-          </DScroller>
-        </div>
-        <div v-else class="relative mt-3 text-3.5 text-#9fb6c9">{{ t('暂无记录') }}</div>
-      </section>
     </div>
+
+    <!-- 下注底栏（共用 GameBetBar）：上行叠筹码，下行「设置」打开下注设置、主操作；需要主钱包兜底时，兜底按钮接替主操作的位置。 -->
+    <GameBetBar
+      :chips="betAmounts"
+      :counts="chipCounts"
+      :amount="selectedBet"
+      :unit="selectedTokenLabel"
+      :tokens="fieldTokens"
+      :token="selectedToken"
+      :token-locked="formLocked"
+      @token="token => (selectedToken = token)"
+      :caption="`${t('保证金')} ${selectedDepositLabel}`"
+      :can-clear="Number(selectedBet || 0) > 0"
+      :locked="formLocked"
+      :chip-disabled="chip => (chipCounts[chip] ?? 0) >= MAX_CHIPS_PER_DENOMINATION"
+      @chip="stepChip"
+      @clear="clearChips"
+      @more="openBetSheet"
+    >
+      <template v-if="roundActions.length">
+        <button
+          v-for="action in roundActions"
+          :key="action.key"
+          :class="action.primary ? 'bet-bar-primary' : 'bet-bar-secondary'"
+          type="button"
+          :disabled="actionLoading || paying"
+          @click="onRoundAction(action.key)"
+        >{{ actionLoading || paying ? t('处理中') : t(action.label) }}</button>
+      </template>
+      <button v-else class="bet-bar-primary" type="button" :disabled="createDisabled" @click="onCreate"><span v-if="!(actionLoading || paying) && startButtonLabel === t('开始')" class="i-mdi:play mr-1 inline-block h-5 w-5 align-[-0.3em]" aria-hidden="true" />{{ actionLoading || paying ? t('处理中') : t(startButtonLabel) }}</button>
+    </GameBetBar>
   </section>
 </template>
 
@@ -250,15 +204,16 @@ import { getRuntimeNativeSymbol } from '@/web3/runtimeConfig';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ethers } from 'ethers';
 import { useI18n } from 'vue-i18n';
-import { useRouter } from 'vue-router';
 import { show_popup } from '@/pop_components';
+import { useGameSheets } from '@/composables/useGameSheets';
+import GameBackButton from '@/components/GameBackButton/index.vue';
+import NineThirtyHistory from '@/components/NineThirtyHistory/index.vue';
 import { useSoundStore, useWeb3WalletStore } from '@/store';
-import BetForm from '@/components/BetForm/index.vue';
+import GameBetBar from '@/components/GameBetBar/index.vue';
 import GameCard from '@/components/GameCard/index.vue';
 import GameChip from '@/components/GameChip/index.vue';
 import GameHeaderMenu from '@/components/GameHeaderMenu/index.vue';
-import DScroller from '@/components/DScroller/index.vue';
-import { loadPng } from '@/utils';
+import { feltScreenStyle } from '@/utils';
 import type { NineThirtyHands, NineThirtyRoundResult, NineThirtyRoundStatus, NineThirtyToken, NineThirtyVaultRound, RpsStakeTokenConfig } from '@/type';
 import {
   createNineThirtyReader, ensureNineThirtyShadowWallet, fetchNineThirtyHands, fetchNineThirtyHouseLimit,
@@ -281,7 +236,6 @@ import { createGameAudioController, GAME_AUDIO_UNLOCK_URL, GAME_AUDIO_URLS, load
 
 type RoundActionKey = 'revealWithMain' | 'expire';
 const { t } = useI18n();
-const router = useRouter();
 const soundStore = useSoundStore();
 const web3Store = useWeb3WalletStore();
 const explorerUrl = getNineThirtyExplorerUrl();
@@ -410,6 +364,13 @@ const potChips = computed(() => {
 const localRound = computed(() => account.value && activeRoundId.value ? getNineThirtyVaultRound(account.value, activeRoundId.value) : null);
 const iRevealed = computed(() => mineResult.value?.choice === 1);
 const createDisabled = computed(() => actionLoading.value || paying.value || pendingUi.value || !playerAllowed.value || Number(selectedBet.value) <= 0 || (!!activeRoundId.value && !isFinished.value));
+/** 代币清单（含余额文案）：底栏的代币选单与下注设置抽屉共用。 */
+const fieldTokens = computed(() => stakeTokens.value.map(token => ({
+  address: token.address,
+  label: token.label,
+  balance: tokenBalanceText.value[token.address.toLowerCase()] || (account.value ? `${t('余额')} …` : `${t('余额')} —`),
+  disabled: token.disabled,
+})));
 const formLocked = computed(() => actionLoading.value || paying.value || pendingUi.value || (!!activeRoundId.value && !isFinished.value));
 const startButtonLabel = computed(() => {
   if (!account.value) return t('连接钱包');
@@ -421,7 +382,7 @@ const startButtonLabel = computed(() => {
   // 组注模式下可以把筹码清到 0，此时按钮需要说明为什么不能开局。
   if (Number(selectedBet.value) <= 0) return t('请先选择下注筹码');
   // 游戏钱包余额不足一局时，同一次点击会先用主钱包补足游戏手续费。
-  return isFinished.value ? t('再来一局') : t('立即开始游戏');
+  return isFinished.value ? t('再来一局') : t('开始');
 });
 /** 与 .chip-swept 的 520ms 对齐并留一点余量：按钮要接替注码的位置，不能和收筹码动画叠在一起。 */
 const CHIP_SWEEP_MS = 560;
@@ -565,8 +526,6 @@ const recentRounds = computed(() => recentEntries.value.map(([round, item]) => {
  * 汇总条的净额：只在同一代币内相加，取窗口里局数最多的那种代币并连符号一起显示。
  * 跨代币求和会算出一个没有意义的数，缺少 decimals（代币未解析）时宁可显示占位符。
  */
-/** 汇总条上的战绩点：只取最近 10 局，记录放开上限后不让点阵铺满整行。 */
-const summaryDots = computed(() => recentRounds.value.slice(0, 10));
 const recentSummary = computed(() => {
   const entries = recentEntries.value;
   const win = entries.filter(([, item]) => item.finished && item.outcome === 1).length;
@@ -624,12 +583,6 @@ function relativeTime(atSec: number) {
   if (minutes < 60) return t('{value}分前', { value: minutes });
   if (minutes < 1440) return t('{value}时前', { value: Math.floor(minutes / 60) });
   return t('{value}天前', { value: Math.floor(minutes / 1440) });
-}
-/** 点数铭牌：九点半（19 个半点）是规则写明的最高牌型，换成金铸底色，其余沿用座位牌的墨绿珐琅。 */
-function scoreClass(halfPoints: number) {
-  return halfPoints === 19
-    ? 'border-#ffe9b0/80 bg-[linear-gradient(180deg,#8a6a2a,#4a3514)] text-#ffeab0'
-    : 'border-#c69d4f/55 bg-[linear-gradient(180deg,#123b63,#0a2340)] text-#f0dfae';
 }
 /** 记录行的点数显示与牌桌统一：整数带“点”，半点写成“X点半”。 */
 function pointShort(halfPoints: number) {
@@ -692,6 +645,45 @@ function showNotice(message: string) {
   void show_popup('toastNotice', { props: { message }, ui: { mode: 'bottom', overlay: { closeOnClick: false, class: 'pointer-events-none bg-transparent' }, header: { visible: false }, closeButton: { visible: false }, panel: { class: 'mb-8 w-auto max-w-[calc(100%-2rem)] rounded-full bg-#111827' } } });
 }
 function openRules() { void show_popup('gameIntroduction', { props: { gameKey: 'nineThirty' }, ui: { header: { title: t('玩法介绍') } } }); }
+/** 单一面额最多 20 枚：牌桌上的筹码堆与角标才不会失控。 */
+const MAX_CHIPS_PER_DENOMINATION = 20;
+/** 底栏筹码：点一下叠一枚；下注额始终由枚数算出，避免两份真相。 */
+function stepChip(denomination: string) {
+  const counts = { ...chipCounts.value, [denomination]: Math.min((chipCounts.value[denomination] ?? 0) + 1, MAX_CHIPS_PER_DENOMINATION) };
+  chipCounts.value = counts;
+  selectedBet.value = String(betAmounts.reduce((total, value) => total + Number(value) * (counts[value] ?? 0), 0));
+}
+function clearChips() { chipCounts.value = {}; selectedBet.value = '0'; }
+
+const { openBetSheet: showBetSheet, openHistorySheet } = useGameSheets();
+/** 下注设置抽屉：代币、自定义金额、庄家上限与保证金；筹码在底栏上点。 */
+function openBetSheet() {
+  showBetSheet({
+    view: () => ({
+      tokens: fieldTokens.value,
+      selectedToken: selectedToken.value,
+      account: account.value,
+      amount: selectedBet.value,
+      unit: selectedTokenLabel.value,
+      caption: `${t('每人保证金')} ${selectedDepositLabel.value}`,
+      custom: true,
+      // 金额由筹码叠出来时输入框留空，免得玩家以为那是手打的。
+      customValue: Object.keys(chipCounts.value).length ? '' : selectedBet.value,
+      locked: formLocked.value,
+      notes: [houseLimitText.value, t('结算净额为返还减保证金')].filter(Boolean),
+    }),
+    update: (patch) => {
+      if (patch.selectedToken !== undefined) selectedToken.value = patch.selectedToken;
+      if (patch.clear) { clearChips(); return; }
+      if (patch.amount !== undefined) { chipCounts.value = {}; selectedBet.value = patch.amount; }
+    },
+    connect: () => void onConnect(),
+  });
+}
+/** 对局记录抽屉：传 getter，抽屉开着时有新局结算也会跟着刷新。 */
+function openHistory() {
+  openHistorySheet(NineThirtyHistory, () => ({ rounds: recentRounds.value, summary: recentSummary.value, tokensMixed: recentTokensMixed.value }));
+}
 /** 设置弹窗：游戏钱包的余额、补足、转回与备份。 */
 function openSettings() { void show_popup('nineThirtySettings', { ui: { header: { title: t('游戏钱包') } } }); }
 
@@ -1120,12 +1112,6 @@ onBeforeUnmount(() => { clearPoll(); shadowUnsubscribe?.(); window.removeEventLi
   from { opacity: 0; transform: translateY(72px) scale(.68) rotate(-26deg); }
   to { opacity: 1; transform: translateY(0) scale(1) rotate(0); }
 }
-/* 点数在手牌数据到达时才出现，用短淡入跟上翻牌动作。 */
-.hand-score { animation: nine-thirty-score-in 260ms ease-out both; }
-@keyframes nine-thirty-score-in {
-  from { opacity: 0; transform: scale(.78); }
-  to { opacity: 1; transform: scale(1); }
-}
 /* 结算后注码扫向赢家一侧并被收走；位移量由 --nt-chip-sweep-y 决定，关键帧只需一份。 */
 .chip-swept { animation: nine-thirty-chip-sweep 520ms cubic-bezier(.38,0,.68,.42) forwards; }
 .chip-swept--dealer { --nt-chip-sweep-y: -82px; }
@@ -1139,7 +1125,7 @@ onBeforeUnmount(() => { clearPoll(); shadowUnsubscribe?.(); window.removeEventLi
 @keyframes nine-thirty-card-reveal { from { opacity: .55; transform: perspective(500px) rotateY(80deg); } to { opacity: 1; transform: perspective(500px) rotateY(0); } }
 @media (prefers-reduced-motion: reduce) {
   /* 暗牌摇晃是无限循环动画，减弱动效时必须停掉；其余动画只是入场，去掉后元素停在终态。 */
-  .card-revealing, .card-dealing, .chip-tossed, .hand-score { animation: none; }
+  .card-revealing, .card-dealing, .chip-tossed { animation: none; }
   /* 牌桌与下注面板上的状态过渡一并停掉，减弱动效时不该还有东西在渐变。 */
   :deep(.transition-all), :deep(.transition-opacity) { transition: none; }
   /* 注码扫向赢家是“筹码被收走”的唯一表达，去掉动画后需要直接隐藏，避免结算后桌面上还留着一叠筹码。 */

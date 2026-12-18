@@ -101,13 +101,13 @@ export const ARCADE_GAMES: Record<ArcadeKind, ArcadeDefinition> = {
     kind: 'fruit', title: '经典水果机', subtitle: '一圈跑灯，重温街机时光', size: 7, symbols: fruitSymbols, cells: fruitCells,
     rules: [
       { title: '选图案，加注', description: '选择面额后点击图案加注，可同时押多个图案；押注是8个金额（苹果、橙子、芒果、铃铛、西瓜、双星、双7、BAR），合计就是这一转的押注。单一图案上限、合计上下限都以链上设定为准，超过会在按钮旁说明，不会送出注定失败的交易。' },
-      { title: '大小图标与倍率', description: '盘面与倍率都读链上的board()：顶部三个BAR从左到右为50、100、25倍，100倍为大图标；四角交替为橙子和芒果，四个5倍苹果分散在四边，其余小图标2倍。倍率含本金，仅对已下注图案派奖，LUCK不计奖。' },
+      { title: '大小图标与倍率', description: '盘面与倍率都读链上的board()：顶部三个BAR从左到右为50、100、25倍，100倍为大图标；四角交替为橙子和芒果，四个5倍苹果分散在四边，其余小图标2倍。倍率含本金，仅对已下注图案派奖，LUCK不计奖。默认盘面大图标：苹果5倍、橙子10倍、芒果15倍、铃铛20倍、西瓜20倍、双星30倍、双7 40倍。', formula: 'payout = sum over lit cells c (LUCK excluded): bets[symbol(c)] * mult(c)\nif mode == Lightning: payout *= 2' },
       { title: '先报节目，再跑灯', description: '进入LUCK后先播报节目名称，播报结束再跑圈和逐格打点；静音时跳过语音。结果在下注交易的回执回来时就已经由链上算定，动画不会改变它；灯停下来之前不显示结果。' },
       ...Object.values(ARCADE_PROGRAMS).map(program => ({ title: program.label, description: program.description })),
       { title: '结果由区块决定', description: '每一转的结果只由这笔下注交易所在区块的hash决定。送出时这个hash还不存在，所以没人能预知；下一个区块起任何人都能重算出同样的结果。页面用链上的computeResult取得结果，不在本机抽奖。' },
       { title: '机率与返还率', description: '进入LUCK的机率、每格停灯权重与节目权重都由营运方在链上设定，规则说明读当前生效的那一版（见下方「本局机率」）。每一转照下注时的版本开奖，所以调整机率不影响已下注、还没结算的转盘。' },
       { title: '两种付款方式', description: '可以每转都由钱包付款，也可以先充值到「游戏余额」并授权游戏钱包：之后转盘不跳钱包，派彩记回游戏余额，随时可以全部提领。建议只充值打算玩的金额。' },
-      { title: '结算与期限', description: '出结果后要有人送结算才会派彩，平常由游戏钱包自动送。结算有期限：下注区块的hash还读得到（约61分钟）；过期就判输、押注归庄家，所以有未结算的转盘时请勿关闭页面。' },
+      { title: '结算与期限', description: '出结果后要有人送结算才会派彩，平常由游戏钱包自动送。结算有期限：下注区块的hash还读得到（256个区块，时间依链的出块速度而定）；过期就判输、押注归庄家，所以有未结算的转盘时请勿关闭页面。' },
       { title: '比倍不开放', description: '链上版没有比倍（猜大小），派彩一律直接结算。' },
       { title: '怀旧合集规则', description: '盘面和BAR牵BAR参照MA68K三BAR机商品说明；本页火车固定3节。参考实机两侧为ONCE MORE，本页使用LUCK入口。四喜等扩展节目采用本页规则，尚未核实为该机原始规则。' },
       { title: '音效还原说明', description: '当前语音和电子音效为本地合成，保留先报奖、双汽笛、行进与停灯分段播放；尚未取得MA68K原机录音，音色与旋律为近似复刻。' },
@@ -224,13 +224,20 @@ export function settleArcadeBets(kind: ArcadeKind, bets: Record<string, number>,
   return { stake, payout, balance: balance - stake + payout };
 }
 
-/** 【补充说明】把顺时针索引转换为 CSS grid 行列；两种尺寸均围绕中央展示区。 */
-export function arcadeCellPosition(index: number, size: number) {
-  const edge = size - 1;
-  if (index < size) return { gridRow: 1, gridColumn: index + 1 };
-  if (index < size + edge) return { gridRow: index - edge + 1, gridColumn: size };
-  if (index < size + edge * 2) return { gridRow: size, gridColumn: size - (index - edge * 2) };
-  return { gridRow: size - (index - edge * 3), gridColumn: 1 };
+/**
+ * 【补充说明】把顺时针索引转换为 CSS grid 行列；外圈围绕中央展示区。
+ * cols × rows 可以不是正方形（一圈 2 × (cols + rows) − 4 格）；shift 把起点沿顺时针挪几格，
+ * 用来让特定格子（例如 LUCK）落在左右栏正中，跑灯顺序不变。
+ */
+export function arcadeCellPosition(index: number, cols: number, rows = cols, shift = 0) {
+  const ring = 2 * (cols + rows) - 4;
+  const at = ((index + shift) % ring + ring) % ring;
+  const right = cols + rows - 2;
+  const bottom = cols * 2 + rows - 3;
+  if (at < cols) return { gridRow: 1, gridColumn: at + 1 };
+  if (at <= right) return { gridRow: at - cols + 2, gridColumn: cols };
+  if (at <= bottom) return { gridRow: rows, gridColumn: cols - (at - right) };
+  return { gridRow: rows - (at - bottom), gridColumn: 1 };
 }
 
 /** 【补充说明】读取本地历史（最多 ARCADE_HISTORY_LIMIT 局）；解析和结构校验失败时忽略，不据历史重新派发积分。 */

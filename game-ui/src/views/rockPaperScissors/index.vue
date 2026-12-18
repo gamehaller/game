@@ -1,99 +1,139 @@
 <template>
-  <!-- 【补充说明】832px 原稿外框铺满 App 内容区；顶部栏固定在页内，只有下方业务区负责滚动。 -->
-  <section class="flex-slot rps-font box-border bg-#03131e text-#f8e7ba [container-type:inline-size] [&_*]:box-border" data-rps-page>
-    <!-- 【补充说明】移动端外框贴顶；md 及以上桌面视口保留原稿顶部留白。 -->
-    <div
-      class="flex-slot rps-slice rps-pt-22 rps-px-17 rps-pb-17 mx-0 mt-0 w-full md:rps-mt-39 md:rps-mb-39"
-      :style="{ borderImageSource: `url(${loadWebp('rps_outer_frame')})` }"
-    >
-      <!-- z-20：固定工具栏及其分享菜单位于滚动内容之上。 -->
-      <header class="rps-h-63 rps-mb-20 relative z-20 shrink-0" data-rps-header>
-        <button class="rps-control rps-gold rps-left-9 rps-w-124 rps-h-63 rps-pl-25 rps-text-29 absolute top-0" :style="{ backgroundImage: `url(${loadWebp('rps_header_back')})` }" type="button" :aria-label="t('返回游戏大厅')" @click="router.push({ name: 'home' })">{{ t('返回') }}</button>
-        <h1 class="rps-title-font rps-left-287 rps-top-3 rps-w-228 rps-h-59 absolute m-0 whitespace-nowrap font-900 leading-[1.22] text-#f9dda0 [text-shadow:0_2px_2px_#000,0_0_12px_#b98b3440]" :class="locale === 'en-us' ? 'rps-text-25 tracking-tight' : 'rps-text-43 tracking-[0.240385cqw]'">{{ t('剪刀石头布') }}</h1>
-        <!-- 【补充说明】原稿三颗（分享 / 音效 / 玩法）并成一颗「更多」，顶栏不再排满，游戏钱包也回得到这里。 -->
-        <div class="rps-left-731 rps-w-65 rps-h-63 absolute top-0">
-          <GameHeaderMenu :muted="isMuted" settings appearance="rps" @toggle-mute="toggleMute" @rules="openRules" @settings="openSettings" />
-        </div>
-      </header>
+  <!--
+    【补充说明】与其他牌桌游戏同一套：绒布铺满全屏，返回、标题、记录与选单压在桌面上；
+      桌面中央是我方与庄家的手势，下方印着三个出拳格；下注与代币交给底栏与「下注设置」，庄家上限印在出拳格下方的绒布上，记录收进抽屉。
+  -->
+  <section
+    class="niu-game-screen relative [&_*:focus-visible]:outline-2 [&_*:focus-visible]:outline-#f2d58d [&_*:focus-visible]:outline-offset-2"
+    :style="feltScreenStyle()"
+    data-rps-page
+  >
+    <header class="niu-game-header relative">
+      <GameBackButton />
+      <div class="text-center">
+        <h1 class="m-0 text-5.5 font-900 tracking-wider text-#f6e7c2 [text-shadow:0_2px_6px_rgba(0,0,0,.6)]">{{ t('剪刀石头布') }}</h1>
+      </div>
+      <div class="flex items-center justify-self-end space-x-2">
+        <button class="niu-game-icon-button" type="button" :aria-label="t('记录')" aria-haspopup="dialog" @click="openHistory">
+          <span class="i-mdi:history h-5 w-5" aria-hidden="true" />
+        </button>
+        <GameHeaderMenu :muted="isMuted" settings trigger-class="niu-game-icon-button" @toggle-mute="toggleMute" @rules="openRules" @settings="openSettings" />
+      </div>
+    </header>
 
-      <!-- 【补充说明】固定头与滚动区分层；滚动视口两侧各放宽 4 个图稿单位，保留面板边框；业务块保持 shrink-0。 -->
-      <div class="page-scroll -mx-[0.480769cqw] overflow-x-hidden px-[0.480769cqw] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-rps-scroll>
-        <!-- 原图空场景保留徽章/花环/牌桌；手势与胜负图层由真实对局状态绘制。 -->
-        <section class="rps-h-444 relative shrink-0" :aria-label="t('剪刀石头布')">
-          <img :src="loadWebp(stageTitle || finished ? 'rps_arena' : 'rps_arena_idle')" class="rps-art" alt="" />
-          <div v-if="activeRoundId" class="rps-left-18 rps-top-22 rps-text-20 absolute rounded-full border border-solid border-#d8ad61/60 bg-#03131e/90 px-2 py-1 text-#f9dda0">{{ t('第{round}局', { round: activeRoundId }) }}</div>
-          <button v-if="pendingUi || (activeRoundId && !finished)" class="rps-control rps-gold rps-left-702 rps-top-24 rps-w-70 rps-h-42 rps-text-27 absolute font-600" type="button" @click="onBannerAction">{{ t('取消') }}</button>
-          <img :src="myAvatar ? handArtwork(myAvatar) : loadWebp('rps_dealer')" class="rps-left-117 rps-top-103 rps-w-78 rps-h-99 pointer-events-none absolute object-contain transition-transform duration-300" :class="{ 'scale-110': orbTone === 'win' }" :alt="myWhoLabel" />
-          <img :src="oppAvatar ? handArtwork(oppAvatar) : loadWebp('rps_dealer')" class="rps-left-607 rps-top-111 rps-w-73 rps-h-83 pointer-events-none absolute object-contain transition-transform duration-300" :class="{ 'scale-110': orbTone === 'loss' }" :alt="t('庄家出拳')" />
-          <div v-if="orbText !== 'VS'" class="rps-left-337 rps-top-126 rps-w-122 rps-h-122 absolute flex items-center justify-center" aria-live="polite"><img :src="loadWebp('rps_orb_result')" class="rps-art" alt="" /><span class="rps-title-font rps-text-54 relative font-900 [text-shadow:0_2px_6px_#000]" :class="orbClass">{{ orbText }}</span></div>
-          <div class="rps-gold rps-left-61 rps-top-224 rps-w-190 rps-h-41 absolute flex items-center justify-center font-700" :class="locale === 'en-us' ? 'rps-text-23' : 'rps-text-28'">{{ myWhoLabel }}</div>
-          <div class="rps-gold rps-left-548 rps-top-224 rps-w-190 rps-h-41 absolute flex items-center justify-center font-700" :class="locale === 'en-us' ? 'rps-text-23' : 'rps-text-28'">{{ t('庄家出拳') }}</div>
-          <div class="rps-left-51 rps-top-281 rps-w-210 rps-text-24 absolute text-center leading-[1.3] text-#a4b0bd [text-shadow:0_2px_2px_#000]">{{ myNote }}</div>
-          <div class="rps-left-535 rps-top-281 rps-w-210 rps-text-24 absolute text-center leading-[1.3] text-#a4b0bd [text-shadow:0_2px_2px_#000]">{{ oppNote }}</div>
-          <div v-if="stageTitle || finished" class="rps-gold rps-left-187 rps-top-343 rps-w-425 rps-h-43 absolute flex items-center justify-center whitespace-nowrap text-center font-700 leading-tight" :class="locale === 'en-us' ? 'rps-text-21' : 'rps-text-32'" aria-live="polite">{{ stageTitle || t(OUTCOME_KEYS[roundMine?.outcome ?? 0] || '已结算') }}</div>
-        </section>
-        <!-- 【补充说明】V2 不开牌判输、押注归庄家、不退款，所以这条提醒必须常驻。 -->
-        <div v-if="revealWarning" class="rps-record-surface rps-mt-12 shrink-0 rps-p-16 rps-text-23" :class="shadowState?.blocked ? 'text-#f0b36a' : 'text-#f8df9b'">
-          {{ t('开奖前请勿关闭页面不开牌判输') }}
-          <span v-if="revealSecondsLeft !== null" class="ml-1 font-700">{{ countdownText }}</span>
-          <span v-if="shadowState?.blocked" class="mt-1 block">{{ t('游戏手续费不足，自动开牌已暂停') }}</span>
-        </div>
-        <div v-if="settlementNote" class="rps-record-surface rps-mt-12 shrink-0 rps-p-16 rps-text-23 text-#f8df9b">{{ settlementNote }}</div>
-        <div v-if="houseVerdictText" class="rps-mt-8 rps-px-16 rps-text-22 shrink-0" :class="houseVerdict === 'mismatch' ? 'text-#f08a8a' : 'text-#8aa3af'">{{ houseVerdictText }}</div>
-        <div v-if="missingSeedHint" class="rps-record-surface rps-mt-12 shrink-0 rps-p-16 rps-text-23 text-#f8df9b">{{ t('本浏览器没有本局的出拳与seed') }}</div>
-        <div v-if="roundActions.length" class="rps-mt-12 flex shrink-0 flex-col space-y-2">
-          <x_loading_btn v-for="action in roundActions" :key="action.key" class="rps-control rps-h-70 rps-text-25 w-full text-#f8e7ba" :style="{ backgroundImage: `url(${loadWebp('rps_status_pill')})` }" :loading="actionLoading || paying" :disabled="actionLoading || paying" @click="onRoundAction(action.key)">{{ t(action.label) }}</x_loading_btn>
+    <div class="page-scroll relative min-h-0 flex flex-1 flex-col overflow-y-auto px-4 pb-4">
+      <!-- 【补充说明】桌面区撑满页首与底栏之间、垂直置中；各行高度固定，换阶段时手势与出拳格不跳。 -->
+      <section class="relative flex justify-center flex-1 flex-col pb-2 pt-[clamp(.25rem,3vh,2rem)]" :aria-label="t('剪刀石头布')">
+        <!-- 局号一行常驻（h-6）：开局前是空的，开局时版面不被往下推；等待确认时可取消。 -->
+        <div class="mb-2 h-6 flex items-center justify-center space-x-3">
+          <span v-if="activeRoundId" class="text-3 tabular-nums text-#e0bd72/70">{{ t('第{round}局', { round: activeRoundId }) }}</span>
+          <button v-if="pendingUi || (activeRoundId && !finished)" class="border-none bg-transparent p-0 text-3 text-#8ea3b8 underline underline-offset-2" type="button" @click="onBannerAction">{{ t('取消') }}</button>
         </div>
 
-        <section class="rps-mt-23 shrink-0">
-          <div class="rps-h-46 relative">
-            <h2 class="rps-gold rps-left-21 absolute top-0 m-0 font-700 leading-[1.28]" :class="locale === 'en-us' ? 'rps-text-29' : 'rps-text-36'">{{ t('选择你的出拳') }}</h2>
-            <img :src="loadWebp('rps_section_ornament')" class="rps-left-257 rps-top-13 rps-w-184 rps-h-23 pointer-events-none absolute" alt="" />
-            <div class="rps-left-468 rps-top-8 rps-w-310 absolute whitespace-nowrap leading-[1.4] text-#a8b3c1" :class="locale === 'en-us' ? 'rps-text-18' : 'rps-text-23'">{{ t('选一个手势再按开始') }}</div>
+        <!--
+          【补充说明】对局区像印在绒布上的一圈椭圆场地：左右各一个出拳圈（虚线金圈），中央印 VS，结算后换成胜 / 负 / 平。
+          还没开局时，我方圈先淡淡预览选中的手势，庄家圈印一个问号；赢的一方描金发光，输的一方手势压暗。
+        -->
+        <div class="rps-arena">
+          <div class="rps-seat-col">
+            <span class="felt-print whitespace-nowrap">{{ myWhoLabel }}</span>
+            <div class="rps-spot" :class="{ 'rps-spot--win': orbTone === 'win', 'rps-spot--lose': orbTone === 'loss' }">
+              <img v-if="myHand" :src="handArtwork(myHand)" class="rps-hand" :class="{ 'rps-hand--preview': !myAvatar }" :alt="myWhoLabel" />
+            </div>
+            <span class="rps-note">{{ myNote }}</span>
           </div>
-          <div class="rps-mt-17 rps-px-13 flex space-x-[1.442308cqw]" role="radiogroup" :aria-label="t('选择你的出拳')">
-            <button v-for="choice in choices" :key="choice.value" class="rps-control rps-h-169 relative flex-1" :style="{ backgroundImage: `url(${loadWebp(selectedChoice === choice.value ? 'rps_choice_active' : 'rps_choice_idle')})` }" type="button" role="radio" :aria-checked="selectedChoice === choice.value" :disabled="formLocked" @click="selectedChoice = choice.value">
-              <span class="rps-top-20 rps-h-88 pointer-events-none absolute inset-x-0 flex items-center justify-center"><img :src="loadWebp(`rps_hand_${choice.key}_${selectedChoice === choice.value ? 'gold' : 'muted'}`)" class="rps-w-83 rps-h-88 object-contain" alt="" /></span>
-              <span class="rps-top-111 rps-text-29 absolute inset-x-0 text-center font-700 leading-[1.45] [text-shadow:0_2px_3px_#02090f]" :class="selectedChoice === choice.value ? 'text-#fff0c4' : 'text-#8897a0'">{{ t(choice.label) }}</span>
-            </button>
+          <div class="rps-vs" :class="orbClass" aria-live="polite">{{ orbText }}</div>
+          <div class="rps-seat-col">
+            <span class="felt-print whitespace-nowrap">{{ t('庄家') }}</span>
+            <div class="rps-spot" :class="{ 'rps-spot--win': orbTone === 'loss', 'rps-spot--lose': orbTone === 'win' }">
+              <img v-if="oppAvatar" :src="handArtwork(oppAvatar)" class="rps-hand" :alt="t('庄家出拳')" />
+              <span v-else class="rps-unknown" aria-hidden="true">?</span>
+            </div>
+            <span class="rps-note">{{ oppNote }}</span>
           </div>
-        </section>
-
-        <BetForm class="rps-mt-26 -ml-[0.480769cqw] w-[calc(100%+0.961538cqw)]" variant="rockPaperScissors" :account="account" :tokens="stakeTokens" :balances="tokenBalanceText" v-model:selected-token="createToken" v-model:amount="createAmount" :amounts="betChips" :locked="formLocked" :start-disabled="createBusy || !playerAllowed || (isActionProcessing && !isSettledAndIdle)" :start-loading="isActionProcessing" :start-label="startButtonLabel" wallet-title="钱包" @connect="onConnect()" @start="onCreate" />
-        <!-- 【补充说明】庄家要从 houseBalance 押同样的金额，所以上限由庄家资金决定。 -->
-        <div v-if="houseLimitText || account" class="rps-mt-10 rps-px-21 rps-text-22 flex shrink-0 flex-wrap items-center justify-between gap-2 text-#9ba7b0">
-          <span>{{ houseLimitText }}</span>
         </div>
-        <!-- 【补充说明】名单只挡开局：开牌与领取照常，所以这条只说明为什么不能开局。 -->
-        <div v-if="!playerAllowed" class="rps-record-surface rps-mt-12 shrink-0 rps-p-16 rps-text-23 text-#f0b36a">{{ t('此账号暂时不能玩这款游戏') }}</div>
-        <div v-if="account && !shadowState" class="rps-record-surface rps-mt-12 shrink-0 rps-p-16 rps-text-23 text-#f8df9b">{{ t('连接钱包后即可开始游戏') }}</div>
 
-        <section class="rps-panel-slice shrink-0 rps-mt-21 rps-pt-25 rps-px-36 rps-pb-25 -ml-[0.480769cqw] w-[calc(100%+0.961538cqw)]" :style="{ borderImageSource: `url(${loadWebp('rps_panel_border')})`, backgroundImage: `url(${loadWebp('rps_panel_texture')})` }">
-          <div class="flex items-center justify-between"><h2 class="rps-gold rps-text-34 m-0 font-700">{{ t('记录') }}</h2><span class="rps-text-22 text-#9ba7b0">{{ t('共{count}局', { count: mineItems.length }) }}</span></div>
-          <img :src="loadWebp('rps_stats_divider')" class="rps-h-15 rps-mt-8 block w-full" alt="" />
-          <div v-if="!mineItems.length" class="rps-py-25 rps-text-24 text-center text-#9ba7b0">{{ t('暂无记录') }}</div>
-          <!-- 【补充说明】记录不再截断，超过面板高度后由 DScroller 自己滚动。行间距用 padding，margin 不计入虚拟列表测高。 -->
-          <DScroller v-else class="rps-mt-16" :items="mineItems" :min-item-size="88">
-            <template #default="{ item }">
-              <div class="pb-2">
-                <div class="rps-record-surface rps-px-20 rps-py-16">
-                  <!-- 【补充说明】记录仅作展示：点击不再把历史局灌回盘面状态。 -->
-                  <div class="rps-text-24 flex w-full items-center justify-between text-left text-#f8e7ba" :class="{ 'opacity-70': item.pending }">
-                    <!-- min-w-0：记录标题和金额须在交易标签旁正常收缩。 -->
-                    <span class="min-w-0 flex flex-1 flex-col items-start pr-3"><span class="rps-gold rps-text-26 font-800 leading-snug">{{ item.title }}</span><span v-if="item.amountDisplay || item.profitDisplay" class="rps-mt-4 rps-text-21 flex flex-wrap items-center space-x-2 text-#9ba7b0"><span v-if="item.amountDisplay">{{ t('下注') }} {{ item.amountDisplay }}</span><span v-if="item.profitDisplay" :class="item.profitClass">{{ item.profitDisplay }}</span></span></span>
-                    <span class="niu-rps-record-tag rps-text-21 shrink-0 rounded-full px-2 py-1 font-700" :class="`niu-rps-record-tag--${item.tone}`">{{ item.tag }}</span>
-                  </div>
-                  <TxHashDisplay v-if="item.txHash" :hash="item.txHash" />
-                </div>
-              </div>
-            </template>
-          </DScroller>
-          <div v-if="withdrawButtons.length" class="rps-mt-20 flex flex-col space-y-2">
-            <x_loading_btn v-for="row in withdrawButtons" :key="row.token" class="rps-control rps-h-70 rps-text-25 w-full font-700 text-#170f01" :style="{ backgroundImage: `url(${loadWebp('rps_submit_gold')})` }" :loading="actionLoading || paying" @click="onWithdraw(row.token)">{{ actionLoading || paying ? t('处理中') : `${t('领取')} ${row.label}` }}</x_loading_btn>
-          </div>
-        </section>
+        <!-- 结果签一行常驻（h-8）：有结果才出现，不推动下方出拳格。 -->
+        <div class="mt-3 h-8 flex items-center justify-center">
+          <span v-if="stageTitle || finished" class="rps-result" :class="{ 'rps-result--win': orbTone === 'win' }" aria-live="polite">{{ stageTitle || t(OUTCOME_KEYS[roundMine?.outcome ?? 0] || '已结算') }}</span>
+        </div>
+
+        <div class="mt-4 flex items-center justify-center"><span class="felt-print">{{ t('选择你的出拳') }}</span></div>
+        <!-- 三个出拳格像印在桌面上的格子：选中的那一格描金。 -->
+        <div class="mt-3 grid grid-cols-3 gap-3" role="radiogroup" :aria-label="t('选择你的出拳')">
+          <button
+            v-for="choice in choices"
+            :key="choice.value"
+            class="choice-spot"
+            :class="{ 'choice-spot--active': selectedChoice === choice.value }"
+            type="button"
+            role="radio"
+            :aria-checked="selectedChoice === choice.value"
+            :disabled="formLocked"
+            @click="selectedChoice = choice.value"
+          >
+            <img :src="loadWebp(`rps_hand_${choice.key}_${selectedChoice === choice.value ? 'gold' : 'muted'}`)" class="h-12 w-12 object-contain" alt="" />
+            <span class="mt-1.5 text-3.75 font-900">{{ t(choice.label) }}</span>
+          </button>
+        </div>
+        <!-- 押注范围像真的牌桌一样印在绒布上（一行常驻 h-5，资料到了才出字，不推动版面）；底栏右侧太窄放不下。 -->
+        <p class="m-0 mt-3 h-5 text-center text-3 leading-5 tabular-nums text-#e0bd72/70">{{ houseLimitText }}</p>
+      </section>
+
+      <!-- 【补充说明】V2 不开牌判输、押注归庄家、不退款，所以这条提醒必须常驻。 -->
+      <div v-if="revealWarning" class="mt-3 border border-solid rounded-3 px-4 py-3 text-3.5" :class="shadowState?.blocked ? 'border-#f0b36a/50 bg-#3a2a12 text-#f0b36a' : 'border-#c69d4f/45 bg-#2a2418 text-#ffe9b0'">
+        {{ t('开奖前请勿关闭页面不开牌判输') }}
+        <span v-if="revealSecondsLeft !== null" class="ml-1 font-700">{{ countdownText }}</span>
+        <span v-if="shadowState?.blocked" class="mt-1 block">{{ t('游戏手续费不足，自动开牌已暂停') }}</span>
+      </div>
+      <div v-if="settlementNote" class="mt-3 border border-#c69d4f/45 border-solid rounded-3 bg-#2a2418 px-4 py-3 text-3.5 text-#ffe9b0">{{ settlementNote }}</div>
+      <div v-if="houseVerdictText" class="mt-2 px-4 text-3" :class="houseVerdict === 'mismatch' ? 'text-#ef7b7b' : 'text-#8aa3af'">{{ houseVerdictText }}</div>
+      <div v-if="missingSeedHint" class="mt-3 border border-#c69d4f/45 border-solid rounded-3 bg-#2a2418 px-4 py-3 text-3.5 text-#ffe9b0">{{ t('本浏览器没有本局的出拳与seed') }}</div>
+      <!-- 名单只挡开局：开牌与领取照常，所以这条只说明为什么不能开局。 -->
+      <div v-if="!playerAllowed" class="mt-3 px-1 text-3 text-#f0b36a">{{ t('此账号暂时不能玩这款游戏') }}</div>
+      <div v-if="account && !shadowState" class="mt-3 px-1 text-3 text-#f0b36a">{{ t('连接钱包后即可开始游戏') }}</div>
+      <div v-if="withdrawButtons.length" class="mt-3 flex flex-col space-y-2">
+        <button
+          v-for="row in withdrawButtons"
+          :key="row.token"
+          class="nt-rail-button min-h-11 border-#c69d4f/60 rounded-full px-5 py-3 text-3.5 font-800 text-#f2d58d disabled:cursor-not-allowed disabled:opacity-50"
+          type="button"
+          :disabled="actionLoading || paying"
+          @click="onWithdraw(row.token)"
+        >{{ actionLoading || paying ? t('处理中') : `${t('领取')} ${row.label}` }}</button>
       </div>
     </div>
+
+    <!-- 下注底栏（共用 GameBetBar）：上行叠筹码，下行「设置」打开下注设置与主操作；需要主钱包兜底时，兜底按钮接替主操作。 -->
+    <GameBetBar
+      :chips="betChips"
+      :counts="chipCounts"
+      :amount="createAmount"
+      :unit="createTokenLabel"
+      :tokens="fieldTokens"
+      :token="createToken"
+      :token-locked="formLocked"
+      @token="token => (createToken = token)"
+      :notice="houseBlockedText"
+      :can-clear="Number(createAmount || 0) > 0"
+      :locked="formLocked"
+      :chip-disabled="chip => (chipCounts[chip] ?? 0) >= MAX_CHIPS_PER_DENOMINATION"
+      @chip="stepChip"
+      @clear="clearChips"
+      @more="openBetSheet"
+    >
+      <template v-if="roundActions.length">
+        <button
+          v-for="action in roundActions"
+          :key="action.key"
+          :class="action.primary ? 'bet-bar-primary' : 'bet-bar-secondary'"
+          type="button"
+          :disabled="actionLoading || paying"
+          @click="onRoundAction(action.key)"
+        >{{ actionLoading || paying ? t('处理中') : t(action.label) }}</button>
+      </template>
+      <button v-else class="bet-bar-primary" type="button" :disabled="createDisabled" @click="onCreate"><span v-if="account && startButtonLabel === t('开始')" class="i-mdi:play mr-1 inline-block h-5 w-5 align-[-0.3em]" aria-hidden="true" />{{ !account ? t('连接钱包') : startButtonLabel }}</button>
+    </GameBetBar>
   </section>
 </template>
 
@@ -103,13 +143,13 @@ import { preferredActiveRound } from '@/web3/roundRecovery';
 import { getRpsGameReader, createRpsReader } from '@/web3/rps/contract';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useRouter } from 'vue-router';
 import { ethers } from 'ethers';
-import { x_loading_btn } from '@yingzhixiaoyi/ui';
 import { show_popup } from '@/pop_components';
+import GameBackButton from '@/components/GameBackButton/index.vue';
 import GameHeaderMenu from '@/components/GameHeaderMenu/index.vue';
-import TxHashDisplay from '@/components/TxHashDisplay/index.vue';
-import DScroller from '@/components/DScroller/index.vue';
+import GameBetBar from '@/components/GameBetBar/index.vue';
+import RpsHistory from '@/components/RpsHistory/index.vue';
+import { useGameSheets } from '@/composables/useGameSheets';
 import {
   connectRpsWalletEvent,
   createRpsRoundEvent,
@@ -120,7 +160,6 @@ import {
   withdrawRpsPendingEvent,
 } from '@/event/rps';
 import { useSoundStore, useWeb3WalletStore } from '@/store';
-import BetForm from '@/components/BetForm/index.vue';
 import type { RpsChoice, RpsRoundResult, RpsRoundStatus, RpsTokenInfo } from '@/type';
 import {
   ensureRpsShadowWallet,
@@ -148,13 +187,12 @@ import {
 } from '@/web3/rps';
 import type { RpsHouseLimit, RpsHouseVerdict } from '@/web3/rps';
 import { SignatureRefusedError, type ShadowWalletState } from '@/web3/shadowWallet';
-import { createGameAudioController, GAME_AUDIO_UNLOCK_URL, GAME_AUDIO_URLS, loadMp3, loadRandomWinAudio, loadWebp, loadWoff2 } from '@/utils';
+import { createGameAudioController, GAME_AUDIO_UNLOCK_URL, GAME_AUDIO_URLS, loadMp3, loadRandomWinAudio, feltScreenStyle, loadWebp, loadWoff2 } from '@/utils';
 
 type RoundActionKey = 'revealWithMain' | 'expire';
 type OrbTone = '' | 'win' | 'loss' | 'draw';
 
 const { t, locale } = useI18n();
-const router = useRouter();
 const soundStore = useSoundStore();
 const web3Store = useWeb3WalletStore();
 
@@ -256,7 +294,57 @@ const isActionProcessing = computed(() => !isSettledAndIdle.value && (actionLoad
 const createBusy = computed(() => pendingUi.value || (!!activeRoundId.value && !finished.value));
 
 /** 表单锁定：含钱包写交易 loading，选项须呈现 disabled 样式。 */
+/** 代币清单（含余额文案）：底栏的代币选单与下注设置抽屉共用。 */
+const fieldTokens = computed(() => stakeTokens.value.map(token => ({
+  address: token.address,
+  label: token.label,
+  balance: tokenBalanceText.value[token.address.toLowerCase()] || (account.value ? `${t('余额')} …` : `${t('余额')} —`),
+  disabled: token.disabled,
+})));
 const formLocked = computed(() => createBusy.value || (isActionProcessing.value && !isSettledAndIdle.value));
+/** 开始键停用：对局进行中、名单不允许、交易送出中；没连钱包时不停用（按下去就是连接钱包）。 */
+const createDisabled = computed(() => Boolean(account.value) && (createBusy.value || !playerAllowed.value || (isActionProcessing.value && !isSettledAndIdle.value)));
+const createTokenLabel = computed(() => stakeTokens.value.find(token => token.address.toLowerCase() === createToken.value.toLowerCase())?.label || createTokenInfo.value?.symbol || '');
+
+/** 单一面额最多 20 枚：角标与合计才不会失控。 */
+const MAX_CHIPS_PER_DENOMINATION = 20;
+/** 底栏筹码的枚数；下注额一律由枚数算出（预设一枚 10，与原本预设金额相同）。 */
+const chipCounts = ref<Record<string, number>>({ [betChips[0]]: 1 });
+function stepChip(denomination: string) {
+  const counts = { ...chipCounts.value, [denomination]: Math.min((chipCounts.value[denomination] ?? 0) + 1, MAX_CHIPS_PER_DENOMINATION) };
+  chipCounts.value = counts;
+  createAmount.value = String(betChips.reduce((total, value) => total + Number(value) * (counts[value] ?? 0), 0));
+}
+function clearChips() { chipCounts.value = {}; createAmount.value = '0'; }
+
+const { openBetSheet: showBetSheet, openHistorySheet } = useGameSheets();
+/** 下注设置抽屉：代币、自定义金额与庄家上限；筹码在底栏上点。 */
+function openBetSheet() {
+  showBetSheet({
+    view: () => ({
+      tokens: fieldTokens.value,
+      selectedToken: createToken.value,
+      account: account.value,
+      amount: createAmount.value,
+      unit: createTokenLabel.value,
+      custom: true,
+      // 金额由筹码叠出来时输入框留空，免得玩家以为那是手打的。
+      customValue: Object.keys(chipCounts.value).length ? '' : createAmount.value,
+      locked: formLocked.value,
+      notes: [houseLimitText.value || houseBlockedText.value].filter(Boolean),
+    }),
+    update: (patch) => {
+      if (patch.selectedToken !== undefined) createToken.value = patch.selectedToken;
+      if (patch.clear) { clearChips(); return; }
+      if (patch.amount !== undefined) { chipCounts.value = {}; createAmount.value = patch.amount; }
+    },
+    connect: () => void onConnect(),
+  });
+}
+/** 对局记录抽屉：传 getter，抽屉开着时有新局结算也会跟着刷新。 */
+function openHistory() {
+  openHistorySheet(RpsHistory, () => ({ items: mineItems.value, hasAccount: Boolean(account.value) }));
+}
 
 const startButtonLabel = computed(() => {
   if (isSettledAndIdle.value) return t('再来一局');
@@ -265,7 +353,7 @@ const startButtonLabel = computed(() => {
   if (isActionProcessing.value) return t('处理中');
   if (createBusy.value) return t('对局进行中');
   // 游戏钱包余额不足一局时，同一次点击会先用主钱包补足游戏手续费。
-  return t('立即开始游戏');
+  return t('开始');
 });
 
 const localVaultRound = computed(() => {
@@ -288,6 +376,9 @@ const myAvatar = computed(() => {
   return '';
 });
 
+/** 我方圈显示的手势：对局中用真实出拳；还没开局时淡淡预览目前选中的那一个。 */
+const myHand = computed(() => myAvatar.value || (activeRoundId.value || pendingUi.value ? '' : choiceMeta[selectedChoice.value]?.icon || ''));
+
 const oppAvatar = computed(() => {
   const result = playerResults.value[1];
   if (finished.value && result && result.choice !== 0) return choiceMeta[result.choice as RpsChoice]?.icon || '';
@@ -298,7 +389,8 @@ const myWhoLabel = computed(() => {
   const status = roundStatus.value;
   const me = account.value?.toLowerCase();
   if (status && me && status.creator.toLowerCase() !== me) return t('开局者');
-  return t('我方出拳');
+  // 座位名印在绒布上，用两个字才不会在窄座位里折行（「庄家」也是两个字）。
+  return t('我方');
 });
 
 const myNote = computed(() => {
@@ -329,12 +421,8 @@ const orbText = computed(() => {
   return 'VS';
 });
 
-const orbClass = computed(() => {
-  if (orbTone.value === 'win') return 'text-#70d6a3';
-  if (orbTone.value === 'loss') return 'text-#ef7b7b';
-  if (orbTone.value === 'draw') return 'text-#f7c95d';
-  return 'text-white';
-});
+/** 中央 VS 的结算色：胜绿、负红、平金；进行中维持印刷金。 */
+const orbClass = computed(() => (orbTone.value ? `rps-vs--${orbTone.value}` : ''));
 
 const stageTitle = computed(() => {
   if (pendingUi.value && !roundStatus.value) {
@@ -383,14 +471,15 @@ const houseVerdictText = computed(() => {
   return '';
 });
 
-/** 庄家资金与押注范围文案。 */
+/** 押注范围：印在出拳格下方的绒布上，也列在下注设置抽屉里。 */
 const houseLimitText = computed(() => {
   const limit = houseLimit.value;
   const token = createTokenInfo.value;
-  if (!limit || !token) return '';
-  if (limit.maxStake.isZero()) return t('庄家资金不足暂时无法开局');
+  if (!limit || !token || limit.maxStake.isZero()) return '';
   return `${t('庄家上限')} ${formatRpsAmount(limit.maxStake, token)} · ${t('最低')} ${formatRpsAmount(limit.minStake, token)}`;
 });
+/** 庄家资金见底时开不了局：放在底栏的提示行（筹码上方、醒目），不是藏在小字里。 */
+const houseBlockedText = computed(() => (houseLimit.value && createTokenInfo.value && houseLimit.value.maxStake.isZero() ? t('庄家资金不足暂时无法开局') : ''));
 
 const missingSeedHint = computed(() => {
   const status = roundStatus.value;
@@ -934,7 +1023,6 @@ function onBeforeUnload(event: BeforeUnloadEvent) {
 }
 
 onMounted(() => {
-  void loadRpsFonts();
   gameAudio.preloadAudio(GAME_AUDIO_URLS);
   // 仅在注入钱包已有选中账户时静默恢复，避免一进页就弹出 MetaMask。
   void onConnect(true);
@@ -954,3 +1042,29 @@ onBeforeUnmount(() => {
   gameAudio.stopAudio();
 });
 </script>
+
+<style scoped>
+/* 对局区：不画框，两只手直接放在绒布上，中间印 VS。 */
+.rps-arena { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; }
+.rps-seat-col { display: flex; min-width: 0; flex-direction: column; align-items: center; }
+/* 手势位：没有圈也没有框，只在手下方垫一道椭圆阴影，像摆在桌上的东西。 */
+.rps-spot { position: relative; display: grid; width: clamp(5.25rem, 24vw, 6.5rem); height: clamp(5.25rem, 24vw, 6.5rem); margin-top: .5rem; place-items: center; transition: transform 300ms ease; }
+.rps-spot::after { content: ''; position: absolute; bottom: .15rem; left: 18%; right: 18%; height: .6rem; border-radius: 50%; background: radial-gradient(ellipse, rgb(0 0 0 / 45%), transparent 70%); }
+.rps-spot--win { transform: scale(1.08); }
+.rps-spot--win .rps-hand { position: relative; z-index: 1; width: 78%; height: 78%; object-fit: contain; filter: drop-shadow(0 6px 10px rgb(0 0 0 / 45%)); transition: opacity 300ms ease, filter 300ms ease; }
+.rps-spot--lose .rps-hand { opacity: .4; filter: grayscale(.6); }
+.rps-hand { width: 68%; height: 68%; object-fit: contain; filter: drop-shadow(0 6px 10px rgb(0 0 0 / 45%)); transition: opacity 300ms ease, filter 300ms ease; }
+.rps-hand--preview { opacity: .38; }
+.rps-unknown { position: relative; z-index: 1; color: rgb(224 189 114 / 40%); font-family: Georgia, "Songti SC", serif; font-size: 2.75rem; font-weight: 700; }
+.rps-note { height: 1rem; margin-top: .5rem; color: #a4b0bd; font-size: .75rem; white-space: nowrap; }
+/* 中央 VS：直接印在绒布上，结算后换成胜 / 负 / 平并染色。 */
+.rps-vs { margin: 1.5rem .25rem 0; color: rgb(224 189 114 / 75%); font-family: Georgia, "Songti SC", serif; font-size: 1.5rem; font-style: italic; font-weight: 900; letter-spacing: .05em; text-shadow: 0 2px 6px rgb(0 0 0 / 55%); }
+.rps-vs--win { color: #70d6a3; font-style: normal; } .rps-vs--loss { color: #ef7b7b; font-style: normal; } .rps-vs--draw { color: #f7c95d; font-style: normal; }
+/* 结果签：和牌桌的点数签同一款，赢了换金底。 */
+.rps-result { white-space: nowrap; border: 1px solid rgb(198 157 79 / 60%); border-radius: 999px; background: #0a2340; color: #f6e7c2; padding: .2rem .9rem; font-size: .875rem; font-weight: 900; box-shadow: 0 4px 10px rgb(0 0 0 / 50%); }
+.rps-result--win { border-color: rgb(255 240 195 / 80%); background: linear-gradient(180deg, #f4dc98, #c99a45); color: #2a1c05; }
+/* 出拳选项：不加框，平时淡淡一层底；选中的那一个换成金色调底与金字。 */
+.choice-spot { display: flex; min-height: 6rem; flex-direction: column; align-items: center; justify-content: center; border: 0; border-radius: 1rem; background: rgb(4 17 31 / 28%); color: #9fb0c0; padding: .75rem .25rem; cursor: pointer; transition: background-color 160ms ease, color 160ms ease; }
+.choice-spot--active { background: rgb(224 189 114 / 16%); color: #f2d58d; }
+.choice-spot:disabled { cursor: not-allowed; opacity: .55; }
+</style>

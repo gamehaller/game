@@ -1,79 +1,100 @@
 <template>
-  <section class="niu-game-screen pj-screen" @pointerdown.capture="prepareAudio" @keydown.capture="prepareAudio">
-    <header class="pj-header">
-      <button type="button" class="niu-game-icon-button" :aria-label="t('返回游戏大厅')" @click="router.push({ name: 'home' })"><span class="i-mdi:chevron-left h-6 w-6" /></button>
+  <!-- 【补充说明】整个画面就是牌桌（与九点半同一套）：绒布铺满全屏，页首、牌局与底栏都直接压在桌面上。 -->
+  <section class="niu-game-screen pj-screen" :style="feltScreenStyle()" @pointerdown.capture="prepareAudio" @keydown.capture="prepareAudio">
+    <header class="niu-game-header">
+      <GameBackButton />
       <!-- 用途：显示简洁的牌九页标题；内容：当前语言下的游戏名称 -->
-      <h1 class="m-0 font-serif text-6 font-800">{{ t('牌九') }}</h1>
-      <div class="flex">
-        <GameHeaderMenu :muted="isMuted" settings @toggle-mute="toggleMute" @rules="openRules" @settings="openSettings" />
+      <div class="text-center"><h1 class="m-0 text-5.5 font-900">{{ t('牌九') }}</h1></div>
+      <div class="flex items-center justify-self-end space-x-2">
+        <button class="niu-game-icon-button" type="button" :aria-label="t('记录')" aria-haspopup="dialog" @click="openHistory">
+          <span class="i-mdi:history h-5 w-5" aria-hidden="true" />
+        </button>
+        <GameHeaderMenu :muted="isMuted" settings trigger-class="niu-game-icon-button" @toggle-mute="toggleMute" @rules="openRules" @settings="openSettings" />
       </div>
     </header>
-    <div class="page-scroll pj-content">
-      <div class="pj-table" :aria-label="t('牌九牌桌')">
-        <!-- 期号与倒数当牌桌抬头：整局共用一手闲牌，赔率一律读链上的 multiplierBps。 -->
-        <HouseRoundBar :game="game" variant="bar" />
-        <div class="pj-table-top mt-3"><span>{{ t('小牌九 · 两张比大小') }}</span><span>{{ t('闲赢拿回{multiplier}倍', { multiplier: multiplierText }) }}</span></div>
-        <div v-for="side in (['banker', 'player'] as const)" :key="side" class="pj-seat">
-          <div class="pj-seat-title">
-            {{ t(side === 'banker' ? '庄家' : '你') }}
-            <span v-if="hands">{{ t(side === 'banker' ? hands.bankerLabel : hands.playerLabel) }}</span>
+    <div class="page-scroll relative min-h-0 flex flex-1 flex-col overflow-y-auto px-4 pb-4">
+      <!--
+        【补充说明】牌局本体从桌面区顶端排起、各区高度固定：提醒出现或消失、开奖换阶段时，两手牌都不会上下跳。
+        期号与倒数当牌桌抬头：整局共用一手闲牌，赔率一律读链上的 multiplierBps。
+      -->
+      <section class="relative flex justify-center flex-1 flex-col pb-2 pt-[clamp(.25rem,3vh,2rem)]" :aria-label="t('牌九牌桌')">
+        <HouseRoundBar :game="game" variant="felt" />
+        <p class="m-0 mb-2 mt-1 text-center text-2.75 text-#dbc796/70">{{ t('小牌九 · 两张比大小') }} · {{ t('闲赢拿回{multiplier}倍', { multiplier: multiplierText }) }}</p>
+
+        <template v-for="side in (['banker', 'player'] as const)" :key="side">
+          <div v-if="side === 'banker'" class="flex items-center justify-center"><span class="felt-print">{{ t('庄家') }}</span></div>
+          <!-- 流局与开奖前 tiles 全是 0，而 0 号牌是「天」；一律只在 hands 有值时才翻牌。牌型放在牌排正下方的点数签里。 -->
+          <div class="relative flex min-h-24 items-center justify-center pb-7" :class="side === 'banker' ? 'mt-1' : ''">
+            <div class="pj-hand"><PaiGowTile v-for="index in 2" :key="index" :tile="hands ? tileFace(side === 'banker' ? hands.banker[index - 1]! : hands.player[index - 1]!) : undefined" :hidden="!hands" /></div>
+            <span v-if="hands" class="hand-score-pill" :class="{ 'hand-score-pill--top': (side === 'banker' ? hands.bankerLabel : hands.playerLabel) === '至尊宝' }">{{ t(side === 'banker' ? hands.bankerLabel : hands.playerLabel) }}</span>
           </div>
-          <!-- 流局与开奖前 tiles 全是 0，而 0 号牌是「天」；一律只在 hands 有值时才翻牌。 -->
-          <div class="pj-hand"><PaiGowTile v-for="index in 2" :key="index" :tile="hands ? tileFace(side === 'banker' ? hands.banker[index - 1]! : hands.player[index - 1]!) : undefined" :hidden="!hands" /></div>
-          <div class="pj-names">{{ hands ? (side === 'banker' ? hands.banker : hands.player).map(id => t(tileName(id))).join(' · ') : t(stageText) }}</div>
-          <div v-if="side === 'banker'" class="pj-status" role="status" aria-live="polite" data-testid="paigow-result">
-            <strong>{{ t(resultTitle) }}</strong>
-            <span>{{ resultDetail }}</span>
+          <div class="pj-names">{{ hands ? (side === 'banker' ? hands.banker : hands.player).map(id => t(tileName(id))).join(' · ') : '' }}</div>
+
+          <!-- 中央区固定高度：等待、开牌、结果三种画面在这里换，不会把下方的牌推上推下。 -->
+          <div v-if="side === 'banker'" class="relative my-1 h-24 flex flex-col items-center justify-center text-center" role="status" aria-live="polite" data-testid="paigow-result">
+            <span v-if="!hands && !drawing" class="felt-print felt-print--light">{{ t('庄') }} VS {{ t('闲') }}</span>
+            <strong v-else class="pj-result">{{ t(resultTitle) }}</strong>
+            <span class="mt-2 text-3 text-#c8d9c9">{{ hands || drawing ? resultDetail : t(stageText) }}</span>
             <small v-if="hands" class="pj-verdict">{{ t(verdict) }}</small>
             <small v-if="game.state.verified !== null" class="pj-verdict">{{ t(game.state.verified ? '已用锁定区块重算结果，一致' : '结果与锁定区块不一致') }}</small>
           </div>
-        </div>
-        <!-- 最近结果：闲 / 庄 / 流，每局一格。 -->
-        <div v-if="game.state.recent.length" class="pj-recent">
+        </template>
+        <div class="mt-2.5 flex items-center justify-center"><span class="felt-print">{{ t('你') }}</span></div>
+
+        <!-- 最近结果：闲 / 庄 / 流，每局一格；整行高度常驻，第一局开奖前也不会推动版面。 -->
+        <div class="pj-recent">
           <span v-for="round in game.state.recent.slice(0, 10)" :key="round.id" class="pj-recent-dot" :class="recentClass(round)" :title="`#${round.id}`">{{ t(recentLabel(round)) }}</span>
         </div>
-      </div>
-
-      <!-- 开奖进度、暂停、名单与流局提醒只在有事时出现。 -->
-      <HouseGameNotices :game="game" />
-
-      <section class="pj-controls" :aria-label="t('下注')">
-        <div class="pj-control-title"><strong>{{ t('押闲') }}</strong><span>{{ t('同牌力庄赢') }}</span></div>
-        <HouseGameWallet :game="game" />
-        <div class="mt-3 flex items-center justify-between gap-3">
-          <span class="text-3.5 text-#c5d0dc">{{ t('下注金额') }}</span>
-          <strong class="text-4 text-#f5d58e">{{ betAmount || '—' }} {{ unit }}</strong>
-        </div>
-        <ChipTray v-model="betAmount" class="mt-2" :amounts="betAmounts" :disabled="!game.canBet" />
-        <input v-model="betAmount" class="pj-amount mt-3" type="text" inputmode="decimal" :aria-label="t('自定义金额')" :placeholder="t('自定义金额')" :disabled="!game.canBet" />
-        <p v-if="capText" class="m-0 mt-2 text-3 text-#a9bcb8">{{ t('单注上限') }} {{ capText }} {{ unit }}</p>
-        <div class="pj-total"><span>{{ t('本局下注') }}</span><strong>{{ placedTotal }} {{ unit }}</strong></div>
-        <button class="pj-primary mt-4" type="button" :disabled="game.state.busy || (game.account ? !game.canBet : false)" data-testid="paigow-start" @click="placeBet">
-          {{ t(game.state.busy ? '处理中' : !game.account ? '连接钱包' : !game.canBet ? '等待下一局' : '押闲') }}
-        </button>
-        <p class="pj-note">{{ t('每局由锁定区块决定发牌 · 平手归庄 · 不抽水') }}</p>
       </section>
 
-      <HouseGameHistory :game="game" />
-      <HouseGameFairness :game="game" />
-      <button type="button" class="pj-rule-link" @click="openRules">{{ t('查看完整规则与牌型顺序') }} →</button>
+      <!-- 开奖进度、暂停、名单与流局提醒只在有事时出现；出现在牌桌下方，不推动牌局。 -->
+      <HouseGameNotices :game="game" class="mt-3" />
+      <!-- 有奖金或暂存款待领时提醒一声，点了打开记录抽屉去领；钱不能藏在抽屉里没人知道。 -->
+      <button v-if="game.claimable.length || game.state.withdrawals.length" class="nt-rail-button mt-3 min-h-11 border-#c69d4f/60 rounded-full px-5 py-3 text-3.5 font-800 text-#f2d58d" type="button" @click="openHistory">
+        {{ t('全部领取') }} ({{ game.claimable.length + game.state.withdrawals.length }})
+      </button>
     </div>
+
+    <!-- 下注底栏（共用 GameBetBar）：上行叠筹码，下行「设置」打开下注设置与「押闲」。 -->
+    <GameBetBar
+      :chips="betChips"
+      :counts="chipCounts"
+      :amount="betAmount"
+      :unit="unit"
+      :tokens="fieldTokens"
+      :token="game.state.token"
+      :token-locked="game.state.busy"
+      @token="token => (game.state.token = token)"
+      :caption="`${t('本局下注')} ${placedTotal}`"
+      :can-clear="Number(betAmount || 0) > 0"
+      :locked="!game.canBet || game.state.busy"
+      :more-when-locked="true"
+      :chip-disabled="chip => (chipCounts[chip] ?? 0) >= MAX_CHIPS_PER_DENOMINATION"
+      @chip="stepChip"
+      @clear="clearChips"
+      @more="openBetSheet"
+    >
+      <button class="bet-bar-primary" type="button" :disabled="game.state.busy || (game.account ? !game.canBet : false)" data-testid="paigow-start" @click="placeBet">
+        {{ t(game.state.busy ? '处理中' : !game.account ? '连接钱包' : !game.canBet ? '等待下一局' : '押闲') }}
+      </button>
+    </GameBetBar>
   </section>
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { ethers } from 'ethers';
-import { useRouter } from 'vue-router';
+import { feltScreenStyle } from '@/utils';
 import { useI18n } from 'vue-i18n';
 import { show_popup } from '@/pop_components';
+import GameBackButton from '@/components/GameBackButton/index.vue';
 import GameHeaderMenu from '@/components/GameHeaderMenu/index.vue';
 import PaiGowTile from '@/components/PaiGowTile/index.vue';
-import ChipTray from '@/components/ChipTray/index.vue';
 import HouseRoundBar from '@/components/HouseRoundBar/index.vue';
 import HouseGameNotices from '@/components/HouseGameNotices/index.vue';
-import HouseGameWallet from '@/components/HouseGameWallet/index.vue';
+import GameBetBar from '@/components/GameBetBar/index.vue';
 import HouseGameHistory from '@/components/HouseGameHistory/index.vue';
-import HouseGameFairness from '@/components/HouseGameFairness/index.vue';
+import { useGameSheets } from '@/composables/useGameSheets';
+import { useHouseFieldTokens } from '@/composables/useHouseFieldTokens';
 import { useHouseGame } from '@/composables/useHouseGame';
 import { useHouseDraw } from '@/composables/useHouseDraw';
 import { useHouseGameAudio } from '@/composables/useHouseGameAudio';
@@ -82,12 +103,17 @@ import { paiGowHandLabel, paiGowTileFace, paiGowTileName } from '@/web3/houseGam
 import { isDrawnRound, isForfeitRound } from '@/web3/drawRound';
 import type { HouseRound } from '@/type/houseGame';
 
-const router = useRouter();
 const { t } = useI18n();
 const game = useHouseGame(() => 'paigow');
-const betAmounts = [10, 50, 100, 500];
+const betChips = ['10', '50', '100', '500'] as const;
+/** 单一面额最多 20 枚：与九点半一致，角标与合计才不会失控。 */
+const MAX_CHIPS_PER_DENOMINATION = 20;
+/** 底栏筹码组注结果（面额 -> 枚数）；一进来默认一枚最小注，表单就是可下注状态。 */
+const chipCounts = ref<Record<string, number>>({ '10': 1 });
 const betAmount = ref('10');
+const fieldTokens = useHouseFieldTokens(game);
 const unit = computed(() => game.state.tokenInfo?.symbol || game.tokenLabel(game.state.token));
+const stakeDecimals = computed(() => game.state.tokenInfo?.decimals ?? 18);
 /** 赔率一律读链上的 `multiplierBps()`，不要写死 2 倍（营运方已定为 1.94）。 */
 const multiplierText = computed(() => {
   const odds = game.odds('player');
@@ -173,6 +199,47 @@ async function placeBet() {
     if (roundId) betAccepted(roundId, account);
   });
 }
+/** 底栏筹码：点一下叠一枚；下注额始终由枚数算出，避免两份真相。 */
+function stepChip(denomination: string) {
+  const counts = { ...chipCounts.value, [denomination]: Math.min((chipCounts.value[denomination] ?? 0) + 1, MAX_CHIPS_PER_DENOMINATION) };
+  chipCounts.value = counts;
+  betAmount.value = String(betChips.reduce((total, value) => total + Number(value) * (counts[value] ?? 0), 0));
+}
+function clearChips() { chipCounts.value = {}; betAmount.value = '0'; }
+function resetChips() { chipCounts.value = { '10': 1 }; betAmount.value = '10'; }
+
+const { openBetSheet: showBetSheet, openHistorySheet } = useGameSheets();
+/** 下注设置抽屉：代币、自定义金额、单注上下限与庄家额度；筹码在底栏上点。 */
+function openBetSheet() {
+  showBetSheet({
+    view: () => ({
+      tokens: fieldTokens.value,
+      selectedToken: game.state.token,
+      account: game.account,
+      amount: betAmount.value,
+      unit: unit.value,
+      caption: `${t('本局下注')} ${placedTotal.value} ${unit.value}`,
+      custom: true,
+      customValue: Object.keys(chipCounts.value).length ? '' : betAmount.value,
+      locked: !game.canBet || game.state.busy,
+      notes: [
+        capText.value ? `${t('单注上限')} ${capText.value} ${unit.value}` : '',
+        !game.limitsReady || game.state.minBet !== '0' ? `${t('单注最低')} ${game.limitsReady ? formatStake(game.state.minBet, stakeDecimals.value) : '—'}` : '',
+        game.limitsReady && game.state.maxBet !== '0' ? `${t('单注最高')} ${formatStake(game.state.maxBet, stakeDecimals.value)}` : '',
+        `${t('庄家可用额度')} ${game.limitsReady ? formatStake(game.state.liquidity, stakeDecimals.value) : '—'}`,
+        t('每局由锁定区块决定发牌 · 平手归庄 · 不抽水'),
+      ].filter(Boolean),
+    }),
+    update: (patch) => {
+      if (patch.selectedToken !== undefined) game.state.token = patch.selectedToken;
+      if (patch.clear) { clearChips(); return; }
+      if (patch.amount !== undefined) { chipCounts.value = {}; betAmount.value = patch.amount; }
+    },
+    connect: () => void game.connect(),
+  });
+}
+/** 记录抽屉：注单、全部领取与开奖验证（原本放在页尾）。 */
+function openHistory() { openHistorySheet(HouseGameHistory, () => ({ game, fairness: true })); }
 function openRules() {
   void show_popup('gameIntroduction', { props: { gameKey: 'paiGow', duration: game.state.duration, cutoff: game.state.cutoff, multiplier: game.odds('player') }, ui: { header: { title: t('玩法介绍') } } });
 }
@@ -180,14 +247,14 @@ function openRules() {
 function openSettings() {
   void show_popup('houseGameSettings', { props: { game }, ui: { header: { title: t('游戏钱包') } } });
 }
-watch([() => game.state.round?.id, () => game.state.token, () => game.account], () => { betAmount.value = '10'; });
+watch([() => game.state.round?.id, () => game.state.token, () => game.account], resetChips);
 watch(() => [betAmount.value, game.state.syncedAt], () => { if (game.canBet) void game.quote('player').catch(() => {}); });
 </script>
 <style scoped>
-.pj-screen{background:radial-gradient(ellipse at top,#123c3b,#071b25 65%);color:#f5e8cc}.pj-header{display:flex;align-items:center;justify-content:space-between;padding:16px;flex-shrink:0}.pj-header button{width:44px;height:44px}.pj-content{padding:0 14px 28px}.pj-content>*+*{margin-top:16px}.pj-table{border:2px solid #a58a54;border-radius:22px;padding:14px;background:radial-gradient(ellipse,#21574d,#10392f);box-shadow:inset 0 0 0 5px #102d2d,0 8px 24px #0004}.pj-table-top{display:flex;justify-content:space-between;gap:8px;color:#dbc796;font-size:10px;border-bottom:1px solid #d2b97933;padding:0 0 12px}.pj-seat{text-align:center;padding-top:14px}.pj-seat-title{font-size:14px;color:#eee1ba}.pj-seat-title span{font-size:12px;color:#9fd4be;margin-left:8px}.pj-hand{display:flex;justify-content:center;gap:16px;margin:12px 0}.pj-names{font-size:11px;min-height:16px;color:#c0d0be}.pj-status{margin:16px 0 0;padding:12px;border-top:1px solid #b49a5c44;border-bottom:1px solid #b49a5c44;background:#061f2466}.pj-status strong{display:block;color:#ffe0a0;font:700 19px serif}.pj-status span{display:block;margin-top:6px;font-size:12px;color:#c8d9c9}.pj-verdict{display:block;margin-top:7px;font-size:11px;color:#b7ccbc}.pj-controls{padding:16px;border:1px solid #b49a5c44;border-radius:16px;background:#0a202b}.pj-control-title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px}.pj-control-title span{font-size:11px;color:#b4beb9}.pj-amount{width:100%;box-sizing:border-box;border:1px solid #6b827b;border-radius:10px;background:#07182b;color:#f5eddc;padding:10px 12px;font-size:14px}.pj-amount:disabled{opacity:.45;cursor:not-allowed}.pj-total{display:flex;align-items:center;justify-content:space-between;margin-top:12px;border:1px solid #b49a5c33;border-radius:10px;background:#07182b;padding:10px 12px;font-size:13px}.pj-total strong{color:#f5d58e}.pj-primary{width:100%;padding:14px 6px;border:1px solid #f7e0a4;border-radius:10px;background:linear-gradient(110deg,#f6dfaa,#c89d54);color:#182d30;font-size:16px;font-weight:800}.pj-primary:disabled{opacity:.45;cursor:not-allowed}.pj-note{text-align:center;font-size:11px;color:#a9bcb8;line-height:1.8;margin:12px 0 0}.pj-rule-link{display:block;border:0;background:transparent;color:#ebcc89;font-size:13px;padding:12px;margin-left:auto;margin-right:auto}
+.pj-screen{color:#f5e8cc}.pj-hand{display:flex;justify-content:center;gap:16px;margin:4px 0}.pj-names{font-size:11px;min-height:16px;color:#c0d0be;text-align:center}.pj-result{display:block;color:#ffe0a0;font:700 19px serif}.pj-verdict{display:block;margin-top:7px;font-size:11px;color:#b7ccbc}
 /* 最近结果：一局一格，闲 / 庄 / 流各一个颜色。 */
-.pj-recent{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:14px}
+.pj-recent{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:14px;min-height:22px}
 .pj-recent-dot{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;font-size:11px;font-weight:800}
 .pj-recent-player{background:#1e5a43;color:#9ee1b5}.pj-recent-banker{background:#5a2b26;color:#e5ae9f}.pj-recent-void{background:#3a3a30;color:#c9c3a8}
-button{cursor:pointer}button:focus-visible{outline:2px solid #fff2b6;outline-offset:3px}@media(min-width:700px){.pj-content{max-width:660px;width:100%;box-sizing:border-box;margin:auto}.pj-table{padding:20px}.pj-hand{gap:24px}}
+button{cursor:pointer}button:focus-visible{outline:2px solid #fff2b6;outline-offset:3px}@media(min-width:700px){.pj-hand{gap:24px}}
 </style>

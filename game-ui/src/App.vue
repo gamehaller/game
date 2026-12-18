@@ -11,25 +11,31 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
+import { useNativeNavigationBar } from '@/composables/useNativeNavigationBar';
 import { setGameAudioElement } from '@/utils';
+import { setGameChainWatchActive } from '@/web3/wallet';
 
 const route = useRoute();
-const { t, locale } = useI18n();
+
+/** 玩法路由启用切链刷新；大厅首页不监听钱包切链。 */
+const isGamePage = computed(() => Boolean(route.meta.gameRouter) || route.path.startsWith('/game/'));
+watch(isGamePage, setGameChainWatchActive, { immediate: true });
+
+const { t } = useI18n();
 const gameAudioElement = ref<HTMLAudioElement | null>(null);
 
 onMounted(() => {
   setGameAudioElement(gameAudioElement.value);
 });
 
-/** 路由标题同步：统一使用 i18n key，支持深链直接打开。切换语言时同步更新浏览器标题。 */
-watch(
-  [() => route.meta?.i18nTitleKey, locale],
-  ([key]) => {
-    document.title = t(typeof key === 'string' ? key : '斗牛');
-  },
-  { immediate: true },
-);
+const pageTitle = computed(() => {
+  const key = route.meta.i18nTitleKey;
+  return t(typeof key === 'string' ? key : '游戏大厅');
+});
+
+watch(pageTitle, title => { document.title = title; }, { immediate: true });
+useNativeNavigationBar(pageTitle);
 </script>

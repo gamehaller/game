@@ -244,11 +244,15 @@ export function useFruitMachine() {
    * 【补充说明】送出前的全部检查，把原因写在「开始」旁边而不是等 revert。
    * 使用说明：每次押注变动与每次轮询都重算；`worstCase` 要打一次链上纯函数。
    */
+  /** 目前 state.limits 是哪个「代币:帐号」读回来的；换代币或帐号后对不上，就当作还在载入。 */
+  let limitsKey = '';
   async function recheck(): Promise<void> {
     const limits = state.limits;
     const stake = totalWei.value;
     if (!account.value) { state.blocker = ''; return; }
     if (!limits.canPlay) { state.blocker = '此账号暂时不能玩这款游戏'; return; }
+    // 这个代币 / 帐号的上下限还没读回来：预设 allowed 是 false，别把「还在载入」说成「代币不开放」。
+    if (limitsKey !== `${state.token}:${account.value}`.toLowerCase()) { state.blocker = '请等待游戏加载完成'; return; }
     if (!limits.allowed || limits.paused) { state.blocker = limits.paused ? '游戏暂停中' : '此代币不开放'; return; }
     if (stake.isZero()) { state.blocker = '请先押注'; return; }
     const cap = ethers.BigNumber.from(limits.maxSymbolStake);
@@ -387,6 +391,7 @@ export function useFruitMachine() {
         ]);
         if (!valid()) return;
         state.limits = limits;
+        limitsKey = `${tokenAddress}:${owner}`.toLowerCase();
         state.tokenInfo = info;
         lastLimitsAt = Date.now();
         const shadow = getFruitShadowWallet(owner);
@@ -396,9 +401,17 @@ export function useFruitMachine() {
           if (!valid()) return;
         }
         if (owner) {
-          const balance = await getRpsTokenBalanceWei(info, owner).then(amount => formatStake(amount, info.decimals)).catch(() => null);
+          const entries = await Promise.all(state.tokens.map(async (token) => {
+            const key = token.address.toLowerCase();
+            const tokenInfo = key === tokenAddress.toLowerCase() ? info : await resolveRpsToken(token.address, reader).catch(() => null);
+            if (!tokenInfo) return [key, null] as const;
+            const balance = await getRpsTokenBalanceWei(tokenInfo, owner)
+              .then(amount => formatStake(amount, tokenInfo.decimals))
+              .catch(() => null);
+            return [key, balance] as const;
+          }));
           if (!valid()) return;
-          state.tokenBalances = { ...state.tokenBalances, [tokenAddress.toLowerCase()]: balance };
+          state.tokenBalances = { ...state.tokenBalances, ...Object.fromEntries(entries) };
         }
         await recheck();
       }
@@ -437,8 +450,13 @@ export function useFruitMachine() {
       forfeited: row.parsed.forfeited,
       fromBalance: row.parsed.fromBalance,
     }));
+    // 只记有押的水果：链上 bets 是 8 格全列（没押的是 0），整组照抄进 state.bets 的话，
+    // 「重复上局 / 再来一次」会让每个水果都亮起来、标着 0。
     state.historyBets = Object.fromEntries(found.map(row => [row.id, Object.fromEntries(
-      FRUIT_SYMBOL_IDS.map((id, index) => [id, formatStake(row.parsed.bets[index] ?? '0', decimals.value)]),
+      FRUIT_SYMBOL_IDS.flatMap((id, index) => {
+        const amount = ethers.BigNumber.from(row.parsed.bets[index] ?? 0);
+        return amount.gt(0) ? [[id, formatStake(amount, decimals.value)]] : [];
+      }),
     )]));
     state.pending = found.filter(row => row.phase !== FM_PHASE.Settled).map(row => row.id);
     // 未结算的转盘每轮都重新排进待办，IndexedDB 被清掉也能补回来。
@@ -567,6 +585,7 @@ export function useFruitMachine() {
     try {
       // 每转前重读：owner 随时可改额度与机率，名单也可能变动。
       state.limits = await fetchFruitLimits(info.address, owner);
+      limitsKey = `${info.address}:${owner}`.toLowerCase();
       await recheck();
       if (state.blocker) throw new Error(state.blocker);
 

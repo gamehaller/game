@@ -55,46 +55,18 @@
     class="nt-panel px-4 py-4"
     :aria-label="t('下注')"
   >
-    <div class="relative flex items-center justify-between space-x-2">
-      <span class="shrink-0 text-3.5 text-#9fb6c9">{{ t(walletTitle) }}</span>
-      <button
-        class="nt-rail-button max-w-48 inline-flex items-center rounded-full px-3 py-1.5 text-3 text-#f2d58d"
-        type="button"
-        :title="account || undefined"
-        :aria-label="account || t('连接钱包')"
-        @click="$emit('connect')"
-      >
-        <!-- 【补充说明】圆点代替钱包图标：连接状态是这颗胶囊真正要回答的问题，图标只是重复按钮语义。 -->
-        <span class="mr-1.5 h-1.5 w-1.5 shrink-0 rounded-full" :class="account ? 'bg-#4ade80 shadow-[0_0_6px_rgba(74,222,128,.75)]' : 'bg-#8da8c7/55'" aria-hidden="true" />
-        <!-- 地址用等宽 + tabular 排，截断后的 hex 不会宽窄参差；「连接钱包」是中文文案，不套等宽。 -->
-        <WalletAddress v-if="account" class="font-mono tabular-nums tracking-tight" :address="account" />
-        <span v-else class="truncate">{{ t('连接钱包') }}</span>
-      </button>
-    </div>
 
-    <div v-if="showTokenTitle" class="relative mt-3 text-3.5 text-#9fb6c9">{{ t(tokenTitle || '押注代币') }}</div>
-    <div class="relative mt-2 grid grid-cols-2 [&>*:nth-child(odd)]:mr-2 [&>*:nth-child(-n+2)]:mb-2" role="radiogroup" :aria-label="t(tokenTitle || '押注代币')">
-      <button
-        v-for="token in tokens"
-        :key="token.address"
-        class="min-h-14 flex items-center justify-between border border-solid rounded-3 px-3 py-2 text-left transition-all disabled:cursor-not-allowed disabled:opacity-60"
-        :class="isSelected(token.address) ? 'border-#f2d58d/75 bg-[linear-gradient(180deg,#3d3015,#241b08)] text-#f2d58d' : 'border-#c69d4f/22 bg-#07182b text-#d9e5f3'"
-        type="button"
-        role="radio"
-        :disabled="!account || locked || token.disabled"
-        :aria-checked="isSelected(token.address)"
-        @click="$emit('update:selectedToken', token.address)"
-      >
-        <span class="min-w-0 flex flex-1 flex-col items-start pr-2">
-          <span class="text-3.5 font-700">{{ token.label }}</span>
-          <span class="mt-0.5 max-w-full truncate text-3 font-500" :class="isSelected(token.address) ? 'text-#f2d58d/70' : 'text-#8ea3b8'" :title="balances[token.address.toLowerCase()]">
-            {{ balances[token.address.toLowerCase()] || (account ? `${t('余额')} …` : `${t('余额')} —`) }}
-          </span>
-        </span>
-        <span v-if="isSelected(token.address)" class="i-mdi:check-circle h-4 w-4 shrink-0 text-#f2d58d" aria-hidden="true" />
-        <span v-else class="h-4 w-4 shrink-0 border border-solid border-#c69d4f/30 rounded-full" aria-hidden="true" />
-      </button>
-    </div>
+    <div v-if="showTokenTitle" class="relative text-3.5 text-#9fb6c9">{{ t(tokenTitle || '押注代币') }}</div>
+    <!-- 代币一律就地下拉，和其余各款游戏同一套。 -->
+    <GameTokenField
+      class="relative mt-2"
+      :tokens="fieldTokens"
+      :model-value="selectedToken"
+      :account="account"
+      :disabled="locked"
+      @update:model-value="$emit('update:selectedToken', $event)"
+      @connect="$emit('connect')"
+    />
 
     <div class="relative mt-3 flex items-center justify-between space-x-2">
       <span class="shrink-0 text-3.5 text-#9fb6c9">{{ t('下注金额') }}</span>
@@ -175,46 +147,21 @@
     <slot />
   </section>
   <section v-else class="shrink-0 rounded-5 border border-white/10 bg-#162637/90 px-4 py-4">
-    <div class="flex items-center justify-between space-x-2">
-      <span class="shrink-0 text-3.5 text-#94a3b8">{{ t(walletTitle) }}</span>
-      <button
-        class="max-w-48 truncate rounded-full border border-#f7c95d/45 bg-#2a2418 px-3 py-1.5 text-3 text-#f7c95d"
-        type="button"
-        :title="account || undefined"
-        :aria-label="account || t('连接钱包')"
-        @click="$emit('connect')"
-      >
-        <WalletAddress v-if="account" class="font-mono" :address="account" />
-        <template v-else>{{ t('连接钱包') }}</template>
-      </button>
-    </div>
 
-    <div v-if="showTokenTitle" class="mt-3 flex items-center justify-between">
+    <div v-if="showTokenTitle" class="flex items-center justify-between">
       <span class="text-3.5 text-#94a3b8">{{ t(tokenTitle || '押注代币') }}</span>
       <span v-if="showTokenHint && !account" class="text-3 text-#718096">{{ t('连接钱包后选择') }}</span>
     </div>
-    <div class="mt-2 grid grid-cols-2 [&>*:nth-child(odd)]:mr-2 [&>*:nth-child(-n+2)]:mb-2" role="radiogroup" :aria-label="t('押注代币')">
-      <button
-        v-for="token in tokens"
-        :key="token.address"
-        class="flex min-h-14 items-center justify-between rounded-3 border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60"
-        :class="isSelected(token.address) ? 'border-#f7c95d bg-#3a301d text-#f7c95d shadow-[0_0_0_1px_rgba(247,201,93,0.18)]' : 'border-white/10 bg-#111a26 text-#d3dce5'"
-        type="button"
-        role="radio"
-        :disabled="!account || locked || token.disabled"
-        :aria-checked="isSelected(token.address)"
-        @click="$emit('update:selectedToken', token.address)"
-      >
-        <span class="min-w-0 flex flex-1 flex-col items-start pr-2">
-          <span class="text-3.5 font-700">{{ token.label }}</span>
-          <span class="mt-0.5 max-w-full truncate text-3 font-500" :class="isSelected(token.address) ? 'text-#f7c95d/75' : 'text-#718796'">
-            {{ balances[token.address.toLowerCase()] || (account ? `${t('余额')} …` : `${t('余额')} —`) }}
-          </span>
-        </span>
-        <span v-if="isSelected(token.address)" class="i-mdi:check-circle h-4 w-4 shrink-0 text-#f7c95d" aria-hidden="true" />
-        <span v-else class="h-4 w-4 shrink-0 rounded-full border border-white/25" aria-hidden="true" />
-      </button>
-    </div>
+    <!-- 代币一律就地下拉，和其余各款游戏同一套。 -->
+    <GameTokenField
+      class="mt-2"
+      :tokens="fieldTokens"
+      :model-value="selectedToken"
+      :account="account"
+      :disabled="locked"
+      @update:model-value="$emit('update:selectedToken', $event)"
+      @connect="$emit('connect')"
+    />
 
     <div class="mt-3 flex items-center justify-between">
       <span class="text-3.5 text-#94a3b8">{{ t('下注金额') }}</span>
@@ -261,6 +208,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import GameChip from '@/components/GameChip/index.vue';
+import GameTokenField from '@/components/GameTokenField/index.vue';
 import WalletAddress from '@/components/WalletAddress/index.vue';
 import { loadWebp } from '@/utils';
 import type { RpsStakeTokenConfig } from '@/type';
@@ -304,13 +252,21 @@ const emit = defineEmits<{
   'update:chipCounts': [value: Record<string, number>];
 }>();
 
+function isSelected(address: string) { return props.selectedToken.toLowerCase() === address.toLowerCase(); }
+/** 抽屉用的代币清单；余额文案由各页算好后经 balances 传进来。 */
+const fieldTokens = computed(() => props.tokens.map(token => ({
+  address: token.address,
+  label: token.label,
+  balance: props.balances[token.address.toLowerCase()] || (props.account ? `${t('余额')} …` : `${t('余额')} —`),
+  disabled: token.disabled,
+})));
+
 const { t } = useI18n();
 const showTokenTitle = props.showTokenTitle;
 const showTokenHint = props.showTokenHint;
 const showCustomAmount = ref(false);
 /** 单一面额最多 20 枚：足够组出常见注额，又不会让牌桌上的筹码堆与计数框失控。 */
 const MAX_CHIPS_PER_DENOMINATION = 20;
-function isSelected(address: string) { return props.selectedToken.toLowerCase() === address.toLowerCase(); }
 
 function chipCount(denomination: string) { return props.chipCounts[denomination] ?? 0; }
 /** 组注金额始终由筹码枚数算出，避免计数与下注额出现两份真相。 */

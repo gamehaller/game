@@ -24,7 +24,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { show_popup } from '@/pop_components';
+import { copy } from '@/utils';
 
 const props = defineProps<{ hash: string; explorerUrl?: string }>();
 const { t } = useI18n();
@@ -34,40 +34,9 @@ const displayHash = computed(() => props.hash.length > 24
   : props.hash);
 const transactionUrl = computed(() => props.explorerUrl ? `${props.explorerUrl.replace(/\/$/, '')}/tx/${props.hash}` : '');
 
-/** 复制完整交易哈希，记录中只截断显示。 */
-async function copyHash() {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(props.hash);
-    } else {
-      const field = document.createElement('textarea');
-      field.value = props.hash;
-      field.setAttribute('readonly', '');
-      field.style.position = 'fixed';
-      field.style.opacity = '0';
-      document.body.append(field);
-      field.select();
-      const copied = document.execCommand('copy');
-      field.remove();
-      if (!copied) throw new Error('无法复制交易哈希');
-    }
-    notify(t('已复制'));
-  } catch {
-    notify(t('复制失败，请重试'));
-  }
+/** 复制完整交易哈希，记录中只截断显示；公司 App 内走原生剪贴板。 */
+function copyHash() {
+  copy(props.hash, { message: '已复制' });
 }
 
-/** 通过应用统一轻提示显示复制结果。 */
-function notify(message: string) {
-  void show_popup('toastNotice', {
-    props: { message },
-    ui: {
-      mode: 'bottom',
-      overlay: { closeOnClick: false, class: 'pointer-events-none bg-transparent' },
-      header: { visible: false },
-      closeButton: { visible: false },
-      panel: { class: 'mb-8 w-auto max-w-[calc(100%-2rem)] rounded-full bg-#111827' },
-    },
-  });
-}
 </script>

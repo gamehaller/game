@@ -103,7 +103,7 @@ function pick(action: 'rules' | 'settings' | 'partner' | 'copy' | 'system') {
   if (action === 'rules') emit('rules');
   else if (action === 'settings') emit('settings');
   else if (action === 'partner') shareToPartner();
-  else if (action === 'copy') void copyGameAddress();
+  else if (action === 'copy') copyGameAddress();
   else void shareGame();
 }
 
@@ -119,7 +119,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeOnOutside
   【补充说明】剪刀石头布顶栏按钮都是图稿；原稿没有「更多」这颗，分享图示拿来当更多会看错意思，
   所以照着同一组金框描边用 CSS 画一颗，尺寸与相邻的返回钮同一套 cqw 比例。
 */
-.rps-more-button { border: 1px solid rgb(216 173 97 / 85%); border-radius: .9cqw; background: linear-gradient(180deg, #0c2637, #05121d); padding: 0; color: #f9dda0; box-shadow: inset 0 1px 0 rgb(255 255 255 / 10%), inset 0 0 0 1px rgb(0 0 0 / 35%), 0 2px 6px rgb(0 0 0 / 45%); }
+.rps-more-button { border: 1px solid rgb(216 173 97 / 85%); border-radius: calc(.9 * var(--cq)); background: linear-gradient(180deg, #0c2637, #05121d); padding: 0; color: #f9dda0; box-shadow: inset 0 1px 0 rgb(255 255 255 / 10%), inset 0 0 0 1px rgb(0 0 0 / 35%), 0 2px 6px rgb(0 0 0 / 45%); }
 .rps-more-button:focus-visible { outline: 2px solid #ffe0a0; outline-offset: 2px; }
 .menu-item { display: flex; width: 100%; align-items: center; gap: .5rem; border: 0; border-radius: .5rem; background: transparent; padding: .55rem .75rem; color: #f5edda; font-size: .85rem; text-align: left; }
 .menu-item:hover { background: rgb(198 157 79 / 15%); }

@@ -57,6 +57,13 @@ test('24-cell fruit perimeter matches the three-BAR machine with spaced apples a
     assert.equal(new Set(positions.map(p => `${p.gridRow}:${p.gridColumn}`)).size, positions.length);
     positions.forEach((p, index) => { const next = positions[(index + 1) % positions.length]; assert.equal(Math.abs(p.gridRow - next.gridRow) + Math.abs(p.gridColumn - next.gridColumn), 1); });
   }
+  // 水果机页面用直式 5×9、起点往回挪一格：24 格都在外圈且互不重叠、相邻索引相邻；两格 LUCK 在左右栏正中，三格 BAR 在上排正中。
+  const tall = cells.map((_, index) => arcadeCellPosition(index, 5, 9, -1));
+  assert.equal(new Set(tall.map(p => `${p.gridRow}:${p.gridColumn}`)).size, 24);
+  assert.ok(tall.every(p => p.gridRow === 1 || p.gridRow === 9 || p.gridColumn === 1 || p.gridColumn === 5));
+  tall.forEach((p, index) => { const next = tall[(index + 1) % tall.length]; assert.equal(Math.abs(p.gridRow - next.gridRow) + Math.abs(p.gridColumn - next.gridColumn), 1); });
+  assert.deepEqual(plain([tall[9], tall[21]]), [{ gridRow: 5, gridColumn: 5 }, { gridRow: 5, gridColumn: 1 }]);
+  assert.deepEqual(plain([2, 3, 4].map(index => tall[index])), [{ gridRow: 1, gridColumn: 2 }, { gridRow: 1, gridColumn: 3 }, { gridRow: 1, gridColumn: 4 }]);
 });
 
 test('LUCK is exactly 30%; integer program tickets retain 40/40 with the approved rare-event weights', () => {

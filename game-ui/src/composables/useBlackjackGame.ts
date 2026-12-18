@@ -58,6 +58,8 @@ export function useBlackjackGame() {
     withdrawals: [] as Array<{ token: string; amount: string; symbol: string; decimals: number }>,
     clockOffset: 0,
     busy: false,
+    /** 正在送出的本局动作；'' 表示没有。按钮据此显示「处理中」。 */
+    acting: '' as '' | 'hit' | 'stand',
     loading: true,
     error: '',
     /** 游戏钱包状态；null = 还没签章。 */
@@ -69,6 +71,8 @@ export function useBlackjackGame() {
   let stopped = false;
   let generation = 0;
   let polling = false;
+  /** 轮询期间又被要求重读（多半是切代币）：等这一轮结束立刻补跑，否则额度会停在旧代币。 */
+  let pendingPoll = false;
   let lastPollAt = 0;
   let lastLimitsAt = 0;
   let pollTimer: number | undefined;
@@ -125,7 +129,7 @@ export function useBlackjackGame() {
       if (!stopped && version === generation) notify(resolveBlackjackErrorKey(error));
       await poll(true);
       return false;
-    } finally { state.busy = false; }
+    } finally { state.busy = false; state.acting = ''; }
   }
 
   /** 把这一局交给游戏钱包自动结算（依 key 幂等；每轮轮询都会重新排）。 */
@@ -137,7 +141,7 @@ export function useBlackjackGame() {
   }
 
   async function poll(force = false): Promise<void> {
-    if (polling || stopped) return;
+    if (polling || stopped) { pendingPoll ||= !stopped; return; }
     polling = true;
     lastPollAt = Date.now();
     const version = generation;
@@ -196,7 +200,10 @@ export function useBlackjackGame() {
       if (valid()) { state.error = ''; state.loading = false; }
     } catch (error) {
       if (valid()) { state.error = resolveBlackjackErrorKey(error); state.loading = false; }
-    } finally { polling = false; }
+    } finally {
+      polling = false;
+      if (pendingPoll && !stopped) { pendingPoll = false; void poll(); }
+    }
   }
 
   async function refreshBalancesAndWithdrawals(owner: string | null, valid: () => boolean): Promise<void> {
@@ -357,6 +364,7 @@ export function useBlackjackGame() {
     const owner = account.value;
     const shadow = getBlackjackShadowWallet(owner);
     const byShadow = Boolean(shadow && round.delegate.toLowerCase() === shadow.address.toLowerCase());
+    state.acting = kind;
     return run(async () => {
       if (byShadow && shadow) {
         const iface = new ethers.utils.Interface(BLACKJACK_GAME_ABI);

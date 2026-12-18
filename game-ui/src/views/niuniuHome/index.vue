@@ -2,10 +2,7 @@
   <section class="niu-game-screen">
     <!-- 斗牛入口头部：展示游戏名称与玩法介绍入口。 -->
     <header class="niu-game-header">
-      <button class="niu-game-back flex items-center space-x-1" type="button" :aria-label="t('返回游戏大厅')" @click="router.push({ name: 'home' })">
-        <span class="i-mdi:arrow-left h-4 w-4" aria-hidden="true" />
-        <span>{{ t('返回') }}</span>
-      </button>
+      <GameBackButton />
       <h1 class="m-0 text-center text-5.5 font-900">{{ t('斗牛') }}</h1>
       <div class="flex items-center justify-end">
         <GameHeaderMenu :sound="false" @rules="openRules" />
@@ -63,6 +60,7 @@
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { show_popup } from '@/pop_components';
+import GameBackButton from '@/components/GameBackButton/index.vue';
 import GameHeaderMenu from '@/components/GameHeaderMenu/index.vue';
 
 const { t } = useI18n();

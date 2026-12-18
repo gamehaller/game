@@ -9,15 +9,42 @@ import { getGameReader } from '@/web3/reader';
 
 type WalletAnnouncement = { info: { uuid: string; name: string; rdns: string }; provider: InjectedEthereum };
 const discovered = new Map<string, WalletAnnouncement>();
+
+/** 游戏页的钱包切链监听及链 ID 复核，离开游戏时一起移除。 */
+const stopWatchingProvider = new Map<InjectedEthereum, () => void>();
+
+/** 分别记录每个插件上报的链，避免多个钱包之间串用链 ID。 */
+const providerChainIds = new WeakMap<InjectedEthereum, number>();
+
 let selectedProvider: InjectedEthereum | null = null;
 let connecting: Promise<string> | undefined;
 let writing = false;
 
+/** 游戏路由激活后才响应切链刷新。 */
+let isGameChainWatchActive = false;
+
+/** 游戏连接与写操作主动对齐的链，只在当前切链请求内过滤对应事件。 */
+let appSwitchTarget: number | undefined;
+
+/** Chrome 调试时用同一前缀查看监听注册、事件接收和刷新结果。 */
+const chainChangeLog = '[game] chainChanged';
+
+/** 部分插件切网时不会发出事件，游戏页每两秒静默复核一次当前链。 */
+const chainCheckIntervalMs = 2_000;
+
 if (typeof window !== 'undefined') {
   window.addEventListener('eip6963:announceProvider', ((event: CustomEvent<WalletAnnouncement>) => {
     const detail = event.detail;
-    if (detail?.provider?.request && detail.info?.uuid) discovered.set(detail.info.uuid, detail);
+    if (!detail?.provider?.request || !detail.info?.uuid) return;
+
+    discovered.set(detail.info.uuid, detail);
+    watchProviderChain(detail.provider);
   }) as EventListener);
+  window.addEventListener(
+    'ethereum#initialized',
+    watchInjectedProviders,
+    { once: true },
+  );
   window.dispatchEvent(new Event('eip6963:requestProvider'));
 }
 
@@ -29,6 +56,50 @@ function handleAccountChanged(address: string | null) {
   if (previous && previous.toLowerCase() !== address?.toLowerCase()) window.location.reload();
 }
 
+/** 把钱包事件和 RPC 返回的链 ID 统一为可比较的数字。 */
+function parseChainId(rawChainId: unknown): number | undefined {
+  if (typeof rawChainId !== 'string' && typeof rawChainId !== 'number') return undefined;
+  const chainId = Number(rawChainId);
+  return Number.isSafeInteger(chainId) && chainId > 0 ? chainId : undefined;
+}
+
+/** 只刷新游戏页；连接后只响应游戏正在使用的钱包。 */
+function handleChainChanged(
+  provider: InjectedEthereum,
+  rawChainId: unknown,
+  source: 'provider' | 'sdk' | 'rpc',
+) {
+  const chainId = parseChainId(rawChainId);
+  const previousChainId = providerChainIds.get(provider);
+  const eventDetails = {
+    source,
+    provider: describeProvider(provider),
+    rawChainId: typeof rawChainId === 'string' || typeof rawChainId === 'number' ? rawChainId : null,
+    previousChainId,
+    chainId,
+  };
+  console.log(chainChangeLog, 'received', eventDetails);
+
+  if (chainId === undefined || chainId === previousChainId) {
+    const reason = chainId === undefined ? 'invalid_chain_id' : 'same_chain_id';
+    console.log(chainChangeLog, 'ignored', { reason, ...eventDetails });
+    return;
+  }
+
+  providerChainIds.set(provider, chainId);
+  if (!isGameChainWatchActive || chainId === appSwitchTarget) {
+    const reason = isGameChainWatchActive ? 'app_switch' : 'outside_game';
+    console.log(chainChangeLog, 'ignored', { reason, ...eventDetails });
+    return;
+  }
+  if (selectedProvider && selectedProvider !== provider) {
+    console.log(chainChangeLog, 'ignored', { reason: 'other_wallet', ...eventDetails });
+    return;
+  }
+  console.log(chainChangeLog, 'reload_requested', eventDetails);
+  window.location.reload();
+}
+
 const runtime = createWallet({
   getNetwork: () => ({ chainKey: 'games', chain: normalizeWalletChain(getRpsWalletChain()), contracts: {}, tokens: {} }),
   resolveProvider: () => selectedProvider,
@@ -37,11 +108,142 @@ const runtime = createWallet({
   accountMonitor: { getCurrentAddress: () => useWeb3WalletStore().walletAddress, onAccountChanged: handleAccountChanged },
   hooks: {
     onAccountChanged: handleAccountChanged,
-    onChainChanged(chainId) {
-      if (Number(chainId) !== getRpsChainId()) window.location.reload();
+    onChainChanged(rawChainId) {
+      if (selectedProvider) handleChainChanged(selectedProvider, rawChainId, 'sdk');
     },
   },
 });
+
+/** 静默记录 Provider 当前链，保留请求期间事件已经更新的链 ID。 */
+async function rememberCurrentChainId(provider: InjectedEthereum, fallbackChainId?: number) {
+  const previous = providerChainIds.get(provider);
+  let chainId = fallbackChainId;
+  try {
+    chainId = parseChainId(await provider.request?.({ method: 'eth_chainId' })) ?? fallbackChainId;
+  } catch {
+    // 短暂无法读取链 ID 时，沿用主动切链流程提供的目标链。
+  }
+  if (chainId !== undefined && providerChainIds.get(provider) === previous) {
+    providerChainIds.set(provider, chainId);
+  }
+}
+
+/** 获取 OKX 给 DApp 注入的独立 EVM Provider。 */
+function getOkxProvider() {
+  const provider = (window as Window & { okxwallet?: InjectedEthereum }).okxwallet;
+  return typeof provider?.request === 'function' ? provider : null;
+}
+
+/** 调试时区分 OKX 独立注入与其他插件公布的 Provider。 */
+function describeProvider(provider: InjectedEthereum) {
+  if (provider === getOkxProvider()) return 'window.okxwallet';
+  const announcement = [...discovered.values()].find(item => item.provider === provider);
+  return announcement?.info.rdns || 'injected';
+}
+
+/** 注册默认注入与独立 OKX 注入，Provider 对象相同的情况由监听表去重。 */
+function watchInjectedProviders() {
+  watchProviderChain(resolveInjectedEthereum());
+  const okx = getOkxProvider();
+  if (okx) watchProviderChain(okx);
+}
+
+/** 在游戏页用事件和只读 eth_chainId 共同观察插件网络。 */
+function watchProviderChain(provider: InjectedEthereum | null) {
+  if (!isGameChainWatchActive || !provider?.request || stopWatchingProvider.has(provider)) return;
+
+  let stopped = false;
+  let reading = false;
+  const onChainChanged = (rawChainId: unknown) => {
+    if (provider === selectedProvider && runtime.getStatus() === 'ready') {
+      console.log(chainChangeLog, 'delegated_to_sdk', { chainId: parseChainId(rawChainId) });
+      return;
+    }
+    handleChainChanged(provider, rawChainId, 'provider');
+  };
+
+  /** 静默复核链 ID，忽略已结束的会话、主动切链和事件抢先更新后的旧结果。 */
+  const checkChainId = async (trigger: 'initial' | 'focus' | 'interval') => {
+    if (stopped || reading || document.hidden || appSwitchTarget !== undefined) return;
+    if (selectedProvider && selectedProvider !== provider) return;
+
+    const previous = providerChainIds.get(provider);
+    reading = true;
+    let rawChainId: unknown;
+    try {
+      rawChainId = await provider.request?.({ method: 'eth_chainId' });
+    } catch {
+      if (!stopped && trigger !== 'interval') {
+        console.log(chainChangeLog, 'rpc_unavailable', {
+          provider: describeProvider(provider),
+          trigger,
+        });
+      }
+      return;
+    } finally {
+      reading = false;
+    }
+
+    if (stopped || appSwitchTarget !== undefined || providerChainIds.get(provider) !== previous) {
+      return;
+    }
+    if (selectedProvider && selectedProvider !== provider) return;
+
+    const chainId = parseChainId(rawChainId);
+    if (trigger !== 'interval' || (previous === undefined && chainId !== undefined)) {
+      console.log(chainChangeLog, 'rpc_checked', {
+        provider: describeProvider(provider),
+        trigger,
+        chainId,
+      });
+    }
+    if (chainId === undefined) return;
+    if (previous === undefined || trigger === 'initial') {
+      providerChainIds.set(provider, chainId);
+    } else if (chainId !== previous) {
+      handleChainChanged(provider, rawChainId, 'rpc');
+    }
+  };
+
+  const hasEvents = typeof provider.on === 'function' && typeof provider.removeListener === 'function';
+  const onFocus = () => void checkChainId('focus');
+  const timer = window.setInterval(() => void checkChainId('interval'), chainCheckIntervalMs);
+  window.addEventListener('focus', onFocus);
+  stopWatchingProvider.set(provider, () => {
+    stopped = true;
+    window.clearInterval(timer);
+    window.removeEventListener('focus', onFocus);
+    if (hasEvents) provider.removeListener?.('chainChanged', onChainChanged);
+  });
+
+  if (hasEvents) provider.on?.('chainChanged', onChainChanged);
+  console.log(chainChangeLog, hasEvents ? 'subscribed' : 'poll_only', {
+    provider: describeProvider(provider),
+    listenerCount: stopWatchingProvider.size,
+  });
+  void checkChainId('initial');
+}
+
+/** 进入游戏时监听已注入的插件，返回大厅时移除授权前的监听。 */
+export function setGameChainWatchActive(active: boolean) {
+  if (isGameChainWatchActive === active) return;
+  isGameChainWatchActive = active;
+  console.log(chainChangeLog, active ? 'watch_enabled' : 'watch_disabled', {
+    discoveredWallets: discovered.size,
+    sdkStatus: runtime.getStatus(),
+  });
+  if (!active) {
+    window.removeEventListener('focus', watchInjectedProviders);
+    for (const stop of stopWatchingProvider.values()) stop();
+    stopWatchingProvider.clear();
+    return;
+  }
+
+  window.addEventListener('focus', watchInjectedProviders);
+  watchInjectedProviders();
+  for (const { provider } of discovered.values()) watchProviderChain(provider);
+  window.dispatchEvent(new Event('eip6963:requestProvider'));
+}
 
 async function chooseProvider(): Promise<InjectedEthereum> {
   if (selectedProvider) return selectedProvider;
@@ -62,18 +264,26 @@ async function chooseProvider(): Promise<InjectedEthereum> {
     choice = discovered.get(uuid);
   }
   choice ||= choices[0];
-  const provider = choice?.provider || resolveInjectedEthereum();
+  const provider = choice?.provider || resolveInjectedEthereum() || getOkxProvider();
   if (!provider?.request) throw new Error('未检测到钱包，请安装或在钱包浏览器中打开');
   if (choice) localStorage.setItem('game_wallet', choice.info.rdns);
   selectedProvider = provider;
+  watchProviderChain(provider);
   return provider;
 }
 
 async function requestAccounts(): Promise<string> {
   if (connecting) return connecting;
   connecting = (async () => {
-    await chooseProvider();
-    await runtime.switchToAppChain();
+    const provider = await chooseProvider();
+    const targetChainId = getRpsChainId();
+    appSwitchTarget = targetChainId;
+    try {
+      await runtime.switchToAppChain();
+      await rememberCurrentChainId(provider, targetChainId);
+    } finally {
+      appSwitchTarget = undefined;
+    }
     const account = await runtime.requestAccounts();
     useWeb3WalletStore().set_item('walletAddress', account.toLowerCase());
     return account;
@@ -85,14 +295,17 @@ async function requestAccounts(): Promise<string> {
 export async function restoreWalletAccount(): Promise<string | null> {
   const choices = [...discovered.values()];
   const remembered = localStorage.getItem('game_wallet');
-  const provider = choices.find(item => item.info.rdns === remembered)?.provider
-    || (choices.length === 1 ? choices[0]!.provider : choices.length ? null : resolveInjectedEthereum());
+  const provider = selectedProvider
+    || choices.find(item => item.info.rdns === remembered)?.provider
+    || (choices.length === 1 ? choices[0]!.provider : choices.length ? null : resolveInjectedEthereum() || getOkxProvider());
   if (!provider?.request) return null;
   const accounts = await provider.request({ method: 'eth_accounts' }) as string[];
   if (!accounts[0]) return null;
   selectedProvider = provider;
+  watchProviderChain(provider);
   await runtime.ensureReady();
   useWeb3WalletStore().set_item('walletAddress', accounts[0].toLowerCase());
+  void rememberCurrentChainId(provider);
   return accounts[0];
 }
 

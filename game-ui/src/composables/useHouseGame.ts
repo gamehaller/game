@@ -28,7 +28,7 @@ export function useHouseGame(getKind: () => HouseGameKind) {
     tokenInfo: null as RpsTokenInfo | null, tokenInfos: {} as Record<string, RpsTokenInfo>, tokenBalances: {} as Record<string, string | null>, round: null as HouseRound | null,
     recent: [] as HouseRound[], bets: [] as HouseBet[], claimableBets: [] as HouseBet[], betTotal: '0', limit: 20,
     multipliers: [] as number[], duration: 0, cutoff: 0, domain: '',
-    liquidity: '0', minBet: '0', maxBet: '0', allowed: false, paused: false,
+    liquidity: '0', minBet: '0', maxBet: '0', limitsToken: '', allowed: false, paused: false,
     allowedTokens: {} as Record<string, boolean>, caps: {} as Record<string, string>,
     withdrawals: [] as { token: string; amount: string; symbol: string; decimals: number }[],
     bettingOpen: false, clockOffset: 0, syncedAt: 0, busy: false, loading: true, loadingMore: false, error: '',
@@ -100,7 +100,45 @@ export function useHouseGame(getKind: () => HouseGameKind) {
   });
   /** 有自己的注还没开奖完，关页前要提醒。 */
   const hasPendingBets = computed(() => state.bets.some(bet => Number(bet.outcome) === DRAW_OUTCOME.Pending) || state.claimableBets.length > 0);
-  const claimable = computed(() => state.claimableBets);
+  /**
+   * 【补充说明】这一局的奖金是不是正由游戏钱包自动领取中。
+   * 使用说明：开奖后游戏钱包会自己送 claim；这段期间不该再给玩家领取键，否则按了不是撞单失败就是「没有可领取的款项」。
+   *   游戏手续费不足（blocked）时待办停摆，才把领取键还给玩家。读 state.shadow 让 computed 跟着待办增减重算。
+   */
+  function isAutoClaiming(bet: { id: string; roundId: string }) {
+    const shadow = shadowWallet.value;
+    if (!shadow || !state.shadow || state.shadow.blocked || state.shadow.pending < 0) return false;
+    if (!shadow.has(houseRoundTaskKey(bet.roundId))) return false;
+    // 待办一直失败也会留在队列里退避重试；超过宽限时间还没领到，就把领取键还给玩家，不要永远转圈。
+    const since = claimableSince.get(bet.id) ?? clock.value;
+    return clock.value - since < AUTO_CLAIM_GRACE_SECONDS;
+  }
+  /**
+   * 【补充说明】某一期自己的输赢，给桌面开奖台下方的结果牌用（例如「你赢了 +20 USDT」）。
+   * 使用说明：没押或还没开完就回 null；只算同一期、已有结果的注，payout 是「中了能拿回多少」（含本金），输的注也有值，所以只算赢的那笔；退款只退本金。
+   */
+  function roundResult(roundId: string | undefined) {
+    if (!roundId) return null;
+    const bets = state.bets.filter(bet => bet.roundId === roundId && Number(bet.outcome) !== DRAW_OUTCOME.Pending);
+    if (!bets.length) return null;
+    const net = bets.reduce((total, bet) => total.sub(bet.amount).add(Number(bet.outcome) === DRAW_OUTCOME.Won ? bet.payout : Number(bet.outcome) === DRAW_OUTCOME.Refunded ? bet.amount : 0), ethers.constants.Zero);
+    const token = bets[0]!.token;
+    const amount = `${net.isNegative() ? '−' : net.isZero() ? '' : '+'}${formatStake(net.abs(), tokenDecimals(token))} ${tokenLabel(token)}`;
+    const won = net.gt(0);
+    return { won, text: `${t(won ? '你赢了' : net.isZero() ? '和局' : '未中奖')} ${amount}` };
+  }
+
+  /** 每笔奖金第一次被看到可领的时间（秒），给 isAutoClaiming 判断游戏钱包是不是卡住了。 */
+  const claimableSince = new Map<string, number>();
+  const AUTO_CLAIM_GRACE_SECONDS = 60;
+  function trackClaimable(bets: HouseBet[]) {
+    const ids = new Set(bets.map(bet => bet.id));
+    for (const id of [...claimableSince.keys()]) if (!ids.has(id)) claimableSince.delete(id);
+    for (const id of ids) if (!claimableSince.has(id)) claimableSince.set(id, Date.now() / 1000);
+  }
+  /** 需要玩家自己按的；游戏钱包正在领的另外算在 autoClaiming。 */
+  const claimable = computed(() => state.claimableBets.filter(bet => !isAutoClaiming(bet)));
+  const autoClaiming = computed(() => state.claimableBets.filter(bet => isAutoClaiming(bet)));
 
   /**
    * 【补充说明】把一局交给游戏钱包推进（lock → reveal → claim）。
@@ -128,6 +166,9 @@ export function useHouseGame(getKind: () => HouseGameKind) {
     return state.tokenInfos[address.toLowerCase()]?.symbol || state.tokens.find(item => item.address.toLowerCase() === address.toLowerCase())?.label || 'TOKEN';
   }
   function tokenDecimals(address: string) { return state.tokenInfos[address.toLowerCase()]?.decimals ?? 18; }
+
+  /** 额度是不是已经读到当前这枚代币的；切代币后到新值回来之前都是 false。 */
+  const limitsReady = computed(() => Boolean(state.limitsToken) && state.limitsToken.toLowerCase() === state.token.toLowerCase());
 
   async function poll(force = false): Promise<void> {
     if (polling || stopped) { forceRefresh ||= force; return; }
@@ -188,8 +229,10 @@ export function useHouseGame(getKind: () => HouseGameKind) {
         state.recent = Array.from(recent as ethers.utils.Result[], normalizeHouseRound);
         state.bets = history.bets.slice(0, state.limit);
         state.claimableBets = history.bets.filter(bet => bet.claimable && !bet.claimed);
+        trackClaimable(state.claimableBets);
         state.betTotal = history.total;
         state.liquidity = liquidity.toString(); state.minBet = limits.minBet.toString(); state.maxBet = limits.maxBet.toString();
+        state.limitsToken = tokenAddress;
         state.multipliers = Array.from(multipliers as number[], Number);
         state.duration = Number(duration); state.cutoff = Number(cutoff); state.domain = domain;
         state.paused = Boolean(paused); state.allowedTokens = Object.fromEntries(allowed); state.allowed = !!state.allowedTokens[tokenAddress.toLowerCase()];
@@ -245,7 +288,11 @@ export function useHouseGame(getKind: () => HouseGameKind) {
       if (valid()) { state.error = ''; state.loading = false; state.syncedAt = Date.now() / 1000; }
     } catch (error) {
       if (valid()) { state.error = houseErrorMessage(kind, error); state.loading = false; }
-    } finally { polling = false; }
+    } finally {
+      polling = false;
+      // forceRefresh 还立着代表这一轮被切代币作废了（或请求在飞时又被要求重读），立刻补跑一次。
+      if (forceRefresh && !stopped) void poll(true);
+    }
   }
 
   function notify(message: string) {
@@ -426,18 +473,37 @@ export function useHouseGame(getKind: () => HouseGameKind) {
       const assertCurrent = () => {
         if (stopped || version !== generation || owner !== account.value || kind !== state.kind || router !== getHouseRouter(kind)) throw new Error('页面或钱包已切换，已停止领取');
       };
-      let claimIds = ids ? [...new Set(ids)] : undefined;
-      if (!claimIds) {
+      /**
+       * 【补充说明】游戏钱包开奖后会自己送 claim（shadow.ts 的 getClaimableBetIds），
+       *   玩家同时按领取，手上的名单就是旧的，交易会因「已领取」被合约拒绝，看起来像出错、刷新后却已领到。
+       *   所以送出前一律重读链上，只送还没领的；送出失败也再读一次，全数已领就当成功。
+       */
+      const readClaimable = async () => {
         const blockTag = await getGameReader().getBlockNumber();
         assertCurrent();
         const history = await fetchAllHouseBets(getHouseGame(kind), owner, blockTag, assertCurrent);
         state.claimableBets = history.bets.filter(bet => bet.claimable && !bet.claimed);
+        trackClaimable(state.claimableBets);
         state.betTotal = history.total;
-        claimIds = state.claimableBets.map(bet => bet.id);
-      }
+        return new Set(state.claimableBets.map(bet => bet.id));
+      };
+      const requested = ids ? [...new Set(ids)] : undefined;
+      const fresh = await readClaimable();
+      // 「全部领取」不碰游戏钱包正在领的局，免得两边抢同一笔。
+      const claimIds = requested ? requested.filter(id => fresh.has(id)) : state.claimableBets.filter(bet => !isAutoClaiming(bet)).map(bet => bet.id);
       assertCurrent();
-      if (!claimIds.length) return '没有可领取的款项';
-      await wallet.writeContract({ account: owner, address: router, abi: houseGameAbi(kind), method: 'claim', args: [claimIds] });
+      if (!claimIds.length) {
+        if (requested?.length) return '奖金已由游戏钱包自动领取';
+        return autoClaiming.value.length ? '奖金正由游戏钱包自动领取' : '没有可领取的款项';
+      }
+      try {
+        await wallet.writeContract({ account: owner, address: router, abi: houseGameAbi(kind), method: 'claim', args: [claimIds] });
+      } catch (error) {
+        if (houseErrorMessage(kind, error) === '已在钱包取消') throw error;
+        const still = await readClaimable().catch(() => null);
+        if (still && claimIds.every(id => !still.has(id))) return '奖金已由游戏钱包自动领取';
+        throw error;
+      }
       if (!stopped && version === generation) {
         const claimedIds = new Set(claimIds);
         state.claimableBets = state.claimableBets.filter(bet => !claimedIds.has(bet.id));
@@ -450,7 +516,18 @@ export function useHouseGame(getKind: () => HouseGameKind) {
   }
   async function withdraw(token: string) {
     return run(async () => {
-      await wallet.writeContract({ address: getHouseRouter(state.kind), abi: houseGameAbi(state.kind), method: 'withdraw', args: [token] });
+      const kind = state.kind;
+      const owner = account.value;
+      // 和 claim 同理：画面上的待提领可能已经过期（别的分页或重复点按已经领走），送出前后都以链上为准。
+      const pending = async () => (owner ? ethers.BigNumber.from(await getHouseGame(kind).pendingWithdrawal(token, owner)) : null);
+      if ((await pending().catch(() => null))?.isZero()) return '领取成功';
+      try {
+        await wallet.writeContract({ address: getHouseRouter(kind), abi: houseGameAbi(kind), method: 'withdraw', args: [token] });
+      } catch (error) {
+        if (houseErrorMessage(kind, error) === '已在钱包取消') throw error;
+        if ((await pending().catch(() => null))?.isZero()) return '领取成功';
+        throw error;
+      }
       return '领取成功';
     });
   }
@@ -498,7 +575,7 @@ export function useHouseGame(getKind: () => HouseGameKind) {
     state.playerAllowed = true;
     if (kind !== previousKind || owner !== previousOwner) state.tokenBalances = {};
     state.tokenInfo = null; state.bets = []; state.claimableBets = []; state.betTotal = '0'; state.withdrawals = []; state.error = ''; forceRefresh = true;
-    state.liquidity = '0'; state.minBet = '0'; state.maxBet = '0';
+    state.liquidity = '0'; state.minBet = '0'; state.maxBet = '0'; state.limitsToken = '';
     state.round = null; state.recent = []; state.verified = null; state.syncedAt = 0; state.multipliers = [];
     void poll(true);
   });
@@ -528,7 +605,7 @@ export function useHouseGame(getKind: () => HouseGameKind) {
     Math.max(1, state.bets.filter(bet => bet.roundId === state.round?.id).length)));
 
   return reactive({
-    state, account, now, canBet, remaining, betWindow, statusLabel, drawingLabel, hasPendingBets, claimable,
+    state, account, now, canBet, remaining, betWindow, statusLabel, drawingLabel, hasPendingBets, claimable, autoClaiming, isAutoClaiming, roundResult, limitsReady,
     shadowWallet, gasPerRound,
     odds, label, tokenLabel, tokenDecimals, connect, signShadow, quote, place, claim, withdraw, advance, more,
     refresh: () => poll(true),

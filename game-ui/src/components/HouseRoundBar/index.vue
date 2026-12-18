@@ -15,6 +15,19 @@
       <span v-if="game.state.virtual" class="mt-1 block text-3 text-#9eafc2">{{ windowText }}</span>
     </div>
   </div>
+  <!-- felt：压在全屏绒布上的一行（与九点半的局号行同款）：局号与状态是淡金小字，倒数是一颗胶囊；高度固定，换局不推动牌桌。 -->
+  <div v-else-if="variant === 'felt'" class="h-6 flex items-center justify-center space-x-2 text-3">
+    <span class="tabular-nums text-#e0bd72/70" aria-live="polite">#{{ roundId }} · {{ t(game.statusLabel) }}</span>
+    <span
+      role="timer"
+      class="inline-flex shrink-0 items-center border border-solid rounded-full px-2.5 py-0.5 font-800 tabular-nums"
+      :class="game.state.virtual ? 'border-#8da8c7/30 bg-#0a2340/50 text-#9eafc2' : 'border-#c69d4f/45 bg-#0a2340/70 text-#f0dfae'"
+      :title="game.state.virtual ? windowText : undefined"
+    >
+      <span class="i-mdi:timer-outline mr-1 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{{ clockText }}</span>
+    </span>
+  </div>
   <div v-else class="flex items-center justify-between rounded-3 bg-black/15 px-3 py-2 text-3.5">
     <div aria-live="polite">
       <strong>#{{ roundId }}</strong>
@@ -33,8 +46,8 @@ import type { HouseGameController } from '@/composables/useHouseGame';
 
 const props = withDefaults(defineProps<{
   game: HouseGameController;
-  /** header：当卡片标题用的大倒数；bar：原本的一行胶囊。 */
-  variant?: 'bar' | 'header';
+  /** header：当卡片标题用的大倒数；bar：原本的一行胶囊；felt：全屏绒布上置中的一行。 */
+  variant?: 'bar' | 'header' | 'felt';
   /** header 版本左上角的标题，传中文 i18n key。 */
   title?: string;
 }>(), { variant: 'bar' });

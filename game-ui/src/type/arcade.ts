@@ -2,7 +2,8 @@
 export type ArcadeKind = 'fruit' | 'animal';
 export type ArcadeSymbol = { id: string; label: string; icon?: string; text?: string; multiplier: number; weight: number };
 export type ArcadeCell = { symbol: string; small?: boolean; multiplier: number };
-export type ArcadeRule = { title: string; description: string; values?: Record<string, number | string> };
+/** `formula` 是原样显示的链上算式（不翻译），只在玩法介绍的详细版出现。 */
+export type ArcadeRule = { title: string; description: string; values?: Record<string, number | string>; formula?: string };
 export type ArcadeDefinition = {
   kind: ArcadeKind; title: string; subtitle: string; size: number;
   symbols: ArcadeSymbol[]; cells: ArcadeCell[]; rules: ArcadeRule[];

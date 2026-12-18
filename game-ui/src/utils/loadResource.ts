@@ -48,3 +48,15 @@ export const GAME_AUDIO_URLS = [
 
 /** 用户点击开始时用于解锁 Safari 音频权限的真实音频。 */
 export const GAME_AUDIO_UNLOCK_URL = loadMp3('success_01');
+
+/**
+ * 【补充说明】牌桌类游戏的全屏绒布底：蓝色罩染 + 中央顶灯 + 绿绒纹理，九点半定稿后各牌桌共用。
+ * 使用说明：绑在 niu-game-screen 的 :style 上，整个画面就是桌面；页首、牌局与底栏都直接压在上面。
+ */
+export function feltScreenStyle() {
+  return {
+    backgroundImage: `radial-gradient(ellipse 85% 55% at 50% 42%,rgba(70,140,190,.2),transparent 70%),linear-gradient(180deg,rgba(13,46,78,.8),rgba(5,22,40,.92)),url(${loadPng('nine_thirty_felt')})`,
+    backgroundSize: 'auto, auto, cover',
+    backgroundPosition: 'center',
+  };
+}
