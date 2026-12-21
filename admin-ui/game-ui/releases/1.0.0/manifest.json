@@ -1,0 +1,20 @@
+{
+  "name": "game-ui",
+  "version": "1.0.0",
+  "released": "2026-12-21",
+  "tarball": "game-ui-1.0.0.tar.gz",
+  "sha256": "41ca375045730c55c3c53d8dadb9f6085f20da8232c5a1cf7869820688754dde",
+  "source": {
+    "gamehall": "b043118ee1ffbff2e3d570b54b2aceb493a597f1"
+  },
+  "minShell": 1,
+  "contracts": {
+    "tested": {}
+  },
+  "changes": [
+    "第一个签章发布包：营运方用 game-ui-shell 一键部署，建置时下载这个发布包并验证官方签章与 sha256",
+    "接上庄家抽水（rakeBps）：赔率与可拿回改显示扣完抽水的金额，旧版合约读不到费率当作 0",
+    "自动领奖每注 gas 上限 130,000（新版合约领奖要多记一笔抽水）",
+    "全屏牌桌、下注底栏（下注设置）、玩法介绍简单版/详细版、钱包切链；开奖期限以区块数说明"
+  ]
+}
