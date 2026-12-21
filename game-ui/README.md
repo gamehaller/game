@@ -13,17 +13,13 @@
 
 ## 一键部署
 
-先用运营端网页部署合约（[部署页](https://gamehaller.github.io/game/deploy.html)），再到[游戏页设定](https://gamehaller.github.io/game/config.html)复制一行 `GAME_CONFIG`。
-分几次部署的游戏，游戏页设定会合并成一份。
+营运方请用 [`game-ui-shell/`](../game-ui-shell/README.md) 的按钮部署：它在每次建置时下载官方**已签章**的发布包（由这个目录建置），
+之后在运营后台按一个按钮就能更新，不必合并原始码。这个目录是游戏页的原始码，给开发者自己建置或修改用。
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fgamehaller%2Fgame&root-directory=game-ui&project-name=game-hall&env=GAME_CONFIG&envDescription=%E6%B8%B8%E6%88%8F%E9%A1%B5%E8%AE%BE%E5%AE%9A%E4%BA%A7%E7%94%9F%E7%9A%84%E4%B8%80%E8%A1%8C%20config.json&envLink=https%3A%2F%2Fgamehaller.github.io%2Fgame%2Fconfig.html)
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/gamehaller/game/tree/main/game-ui)
-
-- **Vercel**：部署时填环境变量 `GAME_CONFIG`。之后改设定（例如加了游戏）：Settings → Environment Variables 改 `GAME_CONFIG`，再到 Deployments 按 Redeploy。
-- **Cloudflare**：部署时在 Secret 栏位填 `GAME_CONFIG`。之后改设定：Worker 的 Settings → Variables and Secrets 改 `GAME_CONFIG`，存档就会发布新版本，不必重新构建。
-
-也可以不用 `GAME_CONFIG`，改填与游戏 webserver 相同的分项变量：`GAME_CHAIN_ID`、`GAME_RPC_URL`、`GAME_ROUTER_V2_<游戏>`（如 `GAME_ROUTER_V2_COIN`）、`GAME_TOKENS`（逗号分隔的代币地址），
+`game-ui-shell` 也读 `GAME_CONFIG`（运营端网页「游戏页设定」那一行），或与游戏 webserver 相同的分项变量：`GAME_CHAIN_ID`、`GAME_RPC_URL`、`GAME_ROUTER_V2_<游戏>`（如 `GAME_ROUTER_V2_COIN`）、`GAME_TOKENS`（逗号分隔的代币地址），
 以及选填的 `GAME_CHAIN_NAME`、`GAME_NATIVE_SYMBOL`、`GAME_EXPLORER_URL`、`GAME_READ_RPC`。设定有误时构建会失败（Vercel），或 `/config.json` 回 503、游戏页显示「暂未开放」（Cloudflare）。
+
+以前用这个目录的旧按钮部署的游戏页不会跟着官方更新，换成 `game-ui-shell` 的步骤与换网址的注意事项见它的 README。
 
 ## 其他静态主机
 
