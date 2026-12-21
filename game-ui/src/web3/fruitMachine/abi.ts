@@ -9,6 +9,8 @@
  *   结果由下注交易所在区块的 hash 决定：receipt 一回来就能用 `computeResult` 算出来播动画，
  *   **不要自己实作权重表**（营运方可能已调整机率，`computeResult` 会用这一转的版本）。
  */
+import { HOUSE_RAKE_ABI } from '@/web3/houseRake';
+
 export const FRUIT_GAME_ABI = [
   // 主钱包付款的那一条路；派彩结算时直接转进主钱包。
   'function spin(address token,uint128[8] bets) payable returns (uint256)',
@@ -98,4 +100,6 @@ export const FRUIT_GAME_ABI = [
   'error InvalidOdds()',
   'error RtpAboveMaximum(uint256 symbol,uint256 rtpPpm)',
   'error InvalidAccessList()',
+  // 庄家抽水（SPEC D21）：费率、开局锁定的费率、每局抽水与事件。
+  ...HOUSE_RAKE_ABI,
 ] as const;

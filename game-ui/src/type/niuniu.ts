@@ -67,4 +67,6 @@ export type NiuLimits = {
   minStake: string;
   maxStake: string;
   available: string;
+  /** 这个代币目前的庄家抽水费率（万分之一）；结算时只抽赢的净利，进行中的局用开局时锁定的费率。 */
+  rakeBps: number;
 };

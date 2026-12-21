@@ -144,6 +144,7 @@ import { useFruitMachine } from '@/composables/useFruitMachine';
 import { arcadeCellPosition } from '@/utils/arcadeGames';
 import { ARCADE_PROGRAMS } from '@/utils/arcadePrograms';
 import { formatStake } from '@/web3/houseGame/rules';
+import { rakePercentText } from '@/web3/houseRake';
 import { fruitModeLabel, litCellsOf } from '@/web3/fruitMachine/contract';
 
 /** 还没授权过任何游戏钱包时 `delegateOf` 回 0；这时提示要说「尚未授权」而不是「授权给了别人」。 */
@@ -286,6 +287,8 @@ function openSlip() {
         `${t('合计下限')} ${formatStake(game.state.limits.minStake, game.decimals)}`,
         game.state.limits.maxStakeCap !== '0' ? `${t('合计上限')} ${formatStake(game.state.limits.maxStakeCap, game.decimals)}` : '',
         t('盘面、开奖与派彩都在链上；结果只由下注交易所在区块的hash决定。'),
+        // 盘面上的「×N」仍是赔率表（毛额）；派彩结算时只扣净利的抽水。
+        game.state.limits.rakeBps ? t('已扣庄家抽水{rate}%（只抽赢的净利）', { rate: rakePercentText(game.state.limits.rakeBps) }) : '',
       ].filter(Boolean),
       totalLabel: t('本局合计'),
       totalValue: game.totalText,

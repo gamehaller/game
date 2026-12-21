@@ -50,7 +50,7 @@ export function useNiuniuGame() {
     tokenInfo: null as RpsTokenInfo | null,
     tokenInfos: {} as Record<string, RpsTokenInfo>,
     tokenBalances: {} as Record<string, string | null>,
-    limits: { allowed: false, paused: false, canPlay: true, minStake: '0', maxStake: '0', available: '0' } as NiuLimits,
+    limits: { allowed: false, paused: false, canPlay: true, minStake: '0', maxStake: '0', available: '0', rakeBps: 0 } as NiuLimits,
     roundId: '',
     table: null as NiuTable | null,
     round: null as NiuRound | null,

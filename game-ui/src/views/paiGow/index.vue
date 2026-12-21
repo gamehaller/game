@@ -99,6 +99,7 @@ import { useHouseGame } from '@/composables/useHouseGame';
 import { useHouseDraw } from '@/composables/useHouseDraw';
 import { useHouseGameAudio } from '@/composables/useHouseGameAudio';
 import { formatStake } from '@/web3/houseGame/rules';
+import { rakePercentText } from '@/web3/houseRake';
 import { paiGowHandLabel, paiGowTileFace, paiGowTileName } from '@/web3/houseGame/paiGowTiles';
 import { isDrawnRound, isForfeitRound } from '@/web3/drawRound';
 import type { HouseRound } from '@/type/houseGame';
@@ -227,7 +228,9 @@ function openBetSheet() {
         !game.limitsReady || game.state.minBet !== '0' ? `${t('单注最低')} ${game.limitsReady ? formatStake(game.state.minBet, stakeDecimals.value) : '—'}` : '',
         game.limitsReady && game.state.maxBet !== '0' ? `${t('单注最高')} ${formatStake(game.state.maxBet, stakeDecimals.value)}` : '',
         `${t('庄家可用额度')} ${game.limitsReady ? formatStake(game.state.liquidity, stakeDecimals.value) : '—'}`,
-        t('每局由锁定区块决定发牌 · 平手归庄 · 不抽水'),
+        t('每局由锁定区块决定发牌 · 平手归庄'),
+        // 庄家抽水不为 0 才列出；画面上的「闲赢拿回 X 倍」已经是扣完的净赔率。
+        game.state.rakeBps ? t('赔率已扣庄家抽水{rate}%（只抽赢的净利）', { rate: rakePercentText(game.state.rakeBps) }) : '',
       ].filter(Boolean),
     }),
     update: (patch) => {

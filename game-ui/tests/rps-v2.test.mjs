@@ -13,10 +13,13 @@ function load(relative, dependencies, globals = {}) {
   return module.exports;
 }
 
+// 庄家抽水的共用模组：ABI、contract 与 useHouseGame 都会 import。
+const houseRake = load('../src/web3/houseRake.ts', { ethers: { ethers } });
+
 const ROUTER = '0xFc62c07A0118798f5491e22849450CDa14683214';
 const PLAYER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 
-const abi = load('../src/web3/rps/abi.ts', {});
+const abi = load('../src/web3/rps/abi.ts', { '@/web3/houseRake': houseRake });
 const iface = new ethers.utils.Interface(abi.RPS_GAME_ABI);
 const budget = load('../src/web3/shadowWallet/budget.ts', { ethers: { ethers } });
 const senderModule = load('../src/web3/shadowWallet/sender.ts', { ethers: { ethers }, './budget': budget });
@@ -183,7 +186,7 @@ test('开牌成功后下一轮读到 Settled 就收工，整局只送一笔', as
 const contractGlobals = { window: { location: new URL('https://example.com/') }, localStorage: { getItem: () => null, setItem: () => {} } };
 
 test('庄家出拳 = 1 + keccak256(abi.encode(domain, 开局区块 hash, 局号)) % 3，恒为 1～3', () => {
-  const contract = load('../src/web3/rps/contract.ts', {
+  const contract = load('../src/web3/rps/contract.ts', { '@/web3/houseRake': houseRake,
     ethers: { ethers },
     '@/web3/reader': { getGameReader: () => ({}) },
     '@/web3/battleRound': { findCreateBlock: async () => null, revealSecondsLeft: async () => 0 },

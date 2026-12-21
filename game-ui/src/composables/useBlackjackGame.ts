@@ -46,7 +46,7 @@ export function useBlackjackGame() {
     tokenInfo: null as RpsTokenInfo | null,
     tokenInfos: {} as Record<string, RpsTokenInfo>,
     tokenBalances: {} as Record<string, string | null>,
-    limits: { allowed: false, paused: false, canPlay: true, minStake: '0', maxStake: '0', available: '0' } as BlackjackLimits,
+    limits: { allowed: false, paused: false, canPlay: true, minStake: '0', maxStake: '0', available: '0', rakeBps: 0 } as BlackjackLimits,
     /** 进行中的局号；'0' 或 '' 表示没有。 */
     roundId: '',
     table: null as BlackjackTable | null,

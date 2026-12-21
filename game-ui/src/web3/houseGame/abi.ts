@@ -1,4 +1,5 @@
 import type { HouseGameKind } from '@/type/houseGame';
+import { HOUSE_RAKE_ABI } from '@/web3/houseRake';
 
 const ROUND_BASE = 'uint256 id,bytes32 seedHash,bytes32 seed,uint64 betDeadline,uint64 revealTime,uint64 revealDeadline,uint64 lockBlock,bytes32 entropy,uint8 status';
 /** 牌九的局没有 seed / seedHash / revealDeadline；真正的期限是「锁定区块 hash 还读得到」。 */
@@ -98,6 +99,8 @@ export function houseGameAbi(kind: HouseGameKind): string[] {
     'event Payout(uint256 indexed betId,address indexed to,address indexed token,uint256 amount)',
     'event PayoutDeferred(uint256 indexed betId,address indexed to,address indexed token,uint256 amount)',
     'event Withdrawn(address indexed account,address indexed token,uint256 amount)',
+    // 庄家抽水（SPEC D21）：费率、锁定费率、每注抽水与事件。
+    ...HOUSE_RAKE_ABI,
     ...ERRORS.map(error => `error ${error}`),
   ];
 }

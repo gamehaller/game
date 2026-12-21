@@ -14,7 +14,10 @@ function load(relative, dependencies) {
   return module.exports;
 }
 
-const abi = load('../src/web3/houseGame/abi.ts', {});
+// 庄家抽水的共用模组：ABI、contract 与 useHouseGame 都会 import。
+const houseRake = load('../src/web3/houseRake.ts', { ethers: { ethers } });
+
+const abi = load('../src/web3/houseGame/abi.ts', { '@/web3/houseRake': houseRake });
 const tiles = load('../src/web3/houseGame/paiGowTiles.ts', {});
 const rules = load('../src/web3/houseGame/rules.ts', { ethers: { ethers }, './paiGowTiles': tiles });
 const iface = new ethers.utils.Interface(abi.houseGameAbi('paigow'));

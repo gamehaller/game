@@ -8,6 +8,8 @@
  *   还没写进 storage」的牌算好了，不必送交易才看得到牌，也不要自己发牌。
  *   每一张牌由「要这张牌的那笔交易」所在区块的 hash 决定，所以牌在**下一个区块**才出现。
  */
+import { HOUSE_RAKE_ABI } from '@/web3/houseRake';
+
 export const BLACKJACK_GAME_ABI = [
   // delegate 传游戏钱包地址，之后要牌 / 停牌由它代送，不跳钱包视窗；传 0 则每一步主钱包自己送。
   'function createRound(address token,uint256 amount,address delegate) payable returns (uint256)',
@@ -86,4 +88,6 @@ export const BLACKJACK_GAME_ABI = [
   'error InvalidMaxStake()',
   'error InvalidRecipient()',
   'error InvalidAccessList()',
+  // 庄家抽水（SPEC D21）：费率、开局锁定的费率、每局抽水与事件。
+  ...HOUSE_RAKE_ABI,
 ] as const;

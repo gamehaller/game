@@ -78,6 +78,8 @@
         </div>
         <!-- 押注范围像真的牌桌一样印在绒布上（一行常驻 h-5，资料到了才出字，不推动版面）；底栏右侧太窄放不下。 -->
         <p class="m-0 mt-3 h-5 text-center text-3 leading-5 tabular-nums text-#e0bd72/70">{{ houseLimitText }}</p>
+        <!-- 庄家抽水不为 0 才出现：赢了实拿多少（已扣抽水）与费率；平手、退款不抽。 -->
+        <p v-if="houseRakeText" class="m-0 mt-1 text-center text-3 leading-5 tabular-nums text-#e0bd72/70">{{ houseRakeText }}</p>
       </section>
 
       <!-- 【补充说明】V2 不开牌判输、押注归庄家、不退款，所以这条提醒必须常驻。 -->
@@ -144,6 +146,7 @@ import { getRpsGameReader, createRpsReader } from '@/web3/rps/contract';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ethers } from 'ethers';
+import { netPayout, rakePercentText } from '@/web3/houseRake';
 import { show_popup } from '@/pop_components';
 import GameBackButton from '@/components/GameBackButton/index.vue';
 import GameHeaderMenu from '@/components/GameHeaderMenu/index.vue';
@@ -331,7 +334,7 @@ function openBetSheet() {
       // 金额由筹码叠出来时输入框留空，免得玩家以为那是手打的。
       customValue: Object.keys(chipCounts.value).length ? '' : createAmount.value,
       locked: formLocked.value,
-      notes: [houseLimitText.value || houseBlockedText.value].filter(Boolean),
+      notes: [houseLimitText.value || houseBlockedText.value, houseRakeText.value].filter(Boolean),
     }),
     update: (patch) => {
       if (patch.selectedToken !== undefined) createToken.value = patch.selectedToken;
@@ -479,6 +482,20 @@ const houseLimitText = computed(() => {
   return `${t('庄家上限')} ${formatRpsAmount(limit.maxStake, token)} · ${t('最低')} ${formatRpsAmount(limit.minStake, token)}`;
 });
 /** 庄家资金见底时开不了局：放在底栏的提示行（筹码上方、醒目），不是藏在小字里。 */
+/**
+ * 庄家抽水（结算时扣，只抽净利）：赢了是 2 倍押注，扣「押注 × 费率」后才是实拿；平手退回押注不抽。
+ * 开局前用目前费率估；开局后合约用锁定的 rakeBpsOf(id)，派彩以 getRoundResult 为准（已是净额）。
+ */
+const houseRakeText = computed(() => {
+  const limit = houseLimit.value;
+  const token = createTokenInfo.value;
+  if (!limit?.rakeBps || !token) return '';
+  const note = t('已扣庄家抽水{rate}%（只抽赢的净利）', { rate: rakePercentText(limit.rakeBps) });
+  let stake: ethers.BigNumber;
+  try { stake = ethers.utils.parseUnits(createAmount.value || '0', token.decimals); } catch { return note; }
+  if (stake.isZero()) return note;
+  return `${t('中奖拿回')} ${formatRpsAmount(netPayout(limit.rakeBps, stake, stake.mul(2)), token)} · ${note}`;
+});
 const houseBlockedText = computed(() => (houseLimit.value && createTokenInfo.value && houseLimit.value.maxStake.isZero() ? t('庄家资金不足暂时无法开局') : ''));
 
 const missingSeedHint = computed(() => {

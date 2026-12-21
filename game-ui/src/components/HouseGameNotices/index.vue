@@ -31,6 +31,12 @@
       </span>
     </p>
 
+    <!-- 庄家抽水（费率不为 0 才出现）：画面上的赔率与可拿回已经是扣完的净额，这条说明为什么比原赔率低。 -->
+    <p v-if="game.state.rakeBps > 0" class="notice notice-info">
+      <span class="i-mdi:information-outline notice-icon" aria-hidden="true" />
+      <span class="min-w-0 flex-1">{{ t('赔率已扣庄家抽水{rate}%（只抽赢的净利）', { rate: rakePercentText(game.state.rakeBps) }) }}</span>
+    </p>
+
     <button v-if="game.state.signatureRefused" class="niu-button w-full" type="button" :disabled="game.state.busy" @click="game.signShadow()">{{ t('确认签章') }}</button>
 
     <p v-if="game.state.error" class="notice notice-error" role="alert">
@@ -46,6 +52,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { HouseGameController } from '@/composables/useHouseGame';
+import { rakePercentText } from '@/web3/houseRake';
 const props = defineProps<{ game: HouseGameController }>();
 const { t, te } = useI18n();
 const hasNotice = computed(() => Boolean(
@@ -53,6 +60,7 @@ const hasNotice = computed(() => Boolean(
   || props.game.state.paused
   || !props.game.state.playerAllowed
   || props.game.hasPendingBets
+  || props.game.state.rakeBps > 0
   || props.game.state.signatureRefused
   || props.game.state.error,
 ));

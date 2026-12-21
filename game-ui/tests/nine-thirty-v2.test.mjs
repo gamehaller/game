@@ -13,14 +13,17 @@ function load(relative, dependencies, globals = {}) {
   return module.exports;
 }
 
+// 庄家抽水的共用模组：ABI、contract 与 useHouseGame 都会 import。
+const houseRake = load('../src/web3/houseRake.ts', { ethers: { ethers } });
+
 const ROUTER = '0x1A064701CbB7F572dbF816FD3da6842E297b0EEE';
 // 模块在 vm context 里载入，回传阵列的 prototype 与本文件不同，比较前先正规化。
 const plain = (value) => Array.from(value, Number);
 const PLAYER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 
-const abi = load('../src/web3/nineThirty/abi.ts', {});
+const abi = load('../src/web3/nineThirty/abi.ts', { '@/web3/houseRake': houseRake });
 const iface = new ethers.utils.Interface(abi.NINE_THIRTY_GAME_ABI);
-const contract = load('../src/web3/nineThirty/contract.ts', {
+const contract = load('../src/web3/nineThirty/contract.ts', { '@/web3/houseRake': houseRake,
   ethers: { ethers },
   '@/web3/reader': { getGameReader: () => ({}) },
   '@/web3/rps/config': { RPS_NATIVE_ADDRESS: ethers.constants.AddressZero },

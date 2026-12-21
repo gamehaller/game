@@ -75,6 +75,8 @@
           </span>
         </div>
         <div class="mt-2.5 flex items-center justify-center"><span class="felt-print">{{ t('玩家') }}</span></div>
+        <!-- 庄家抽水不为 0 才出现：赢了实拿多少（已扣抽水）与费率；和局不抽。 -->
+        <p v-if="houseRakeText" class="m-0 mt-2 text-center text-3 leading-5 tabular-nums text-#e0bd72/70">{{ houseRakeText }}</p>
       </section>
 
       <!-- 提醒区：只在有事时出现，没事不留空盒子。 -->
@@ -150,11 +152,27 @@ import { useBlackjackGame } from '@/composables/useBlackjackGame';
 import { BJ_PHASE } from '@/type/blackjack';
 import { blackjackCardFace } from '@/web3/blackjack/contract';
 import { formatStake } from '@/web3/houseGame/rules';
+import { netPayout, rakePercentText } from '@/web3/houseRake';
 import { createGameAudioController, feltScreenStyle, GAME_AUDIO_URLS, loadMp3 } from '@/utils';
 
 const { t, te } = useI18n();
 const soundStore = useSoundStore();
 const game = useBlackjackGame();
+/**
+ * 庄家抽水（结算时扣，只抽净利）：一般赢拿回 2 × 押注、天生 21 点拿回 2.5 × 押注，各扣「(拿回 − 押注) × 费率」。
+ * 开局后合约用锁定的 rakeBpsOf(id)，派彩以链上结果为准（已是净额）。
+ */
+const houseRakeText = computed(() => {
+  const bps = game.state.limits.rakeBps;
+  if (!bps) return '';
+  const note = t('已扣庄家抽水{rate}%（只抽赢的净利）', { rate: rakePercentText(bps) });
+  let stake: ethers.BigNumber;
+  try { stake = ethers.utils.parseUnits(betAmount.value || '0', game.decimals); } catch { return note; }
+  if (stake.isZero()) return note;
+  const win = formatStake(netPayout(bps, stake, stake.mul(2)), game.decimals);
+  const blackjack = formatStake(netPayout(bps, stake, stake.mul(5).div(2)), game.decimals);
+  return `${t('中奖拿回')} ${win}（${t('黑杰克')} ${blackjack}） · ${note}`;
+});
 const betChips = ['1', '5', '10', '50'] as const;
 /** 单一面额最多 20 枚：与九点半一致，角标与合计才不会失控。 */
 const MAX_CHIPS_PER_DENOMINATION = 20;
@@ -259,7 +277,7 @@ function openBetSheet() {
       custom: true,
       customValue: Object.keys(chipCounts.value).length ? '' : betAmount.value,
       locked: game.handOpen || game.state.busy,
-      notes: [`${t('押注范围')} ${game.limitText}`, `${t('庄家可用额度')} ${formatStake(game.state.limits.available, game.decimals)}`],
+      notes: [`${t('押注范围')} ${game.limitText}`, `${t('庄家可用额度')} ${formatStake(game.state.limits.available, game.decimals)}`, houseRakeText.value].filter(Boolean),
     }),
     update: (patch) => {
       if (patch.selectedToken !== undefined) game.state.token = patch.selectedToken;

@@ -16,9 +16,12 @@ function load(relative, dependencies, globals = {}) {
     { module, exports: module.exports, require(name) { assert.ok(name in dependencies, name); return dependencies[name]; }, ...globals });
   return module.exports;
 }
+
+// 庄家抽水的共用模组：ABI、contract 与 useHouseGame 都会 import。
+const houseRake = load('../src/web3/houseRake.ts', { ethers: { ethers } });
 const paiGowTiles = load('../src/web3/houseGame/paiGowTiles.ts', {});
 const rules = load('../src/web3/houseGame/rules.ts', { ethers: { ethers }, './paiGowTiles': paiGowTiles });
-const abi = load('../src/web3/houseGame/abi.ts', {});
+const abi = load('../src/web3/houseGame/abi.ts', { '@/web3/houseRake': houseRake });
 const drawRound = load('../src/web3/drawRound.ts', {
   ethers: { ethers },
   '@/web3/shadowWallet': {
@@ -60,11 +63,11 @@ async function harness(kind = 'lucky', rows = Array.from({ length: 53 }, (_, n) 
     // v1.1.0 黑白名单：轮询与下注前都会读；'throw' 用来模拟 RPC 读失败。
     canPlay: async () => { if (controls.canPlay === 'throw') throw new Error('rpc down'); return controls.canPlay; },
   };
-  const realContract = load('../src/web3/houseGame/contract.ts', {
+  const realContract = load('../src/web3/houseGame/contract.ts', { '@/web3/houseRake': houseRake,
     ethers: { ethers }, '@/web3/reader': { getGameReader: () => reader }, './config': { getHouseRouter: () => contract.address }, './abi': abi,
   });
   const tokenInfo = address => ({ address, symbol: address === native ? 'ETH' : 'TT', decimals: 18 });
-  const module = load('../src/composables/useHouseGame.ts', {
+  const module = load('../src/composables/useHouseGame.ts', { '@/web3/houseRake': houseRake,
     vue: { ...vue, onMounted() {}, onBeforeUnmount: callback => cleanup.push(callback) },
     'vue-i18n': { useI18n: () => ({ t: key => key, te: () => true }) }, ethers: { ethers },
     '@/store': { useWeb3WalletStore: () => store },

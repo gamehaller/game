@@ -13,6 +13,9 @@ function load(relative, dependencies) {
   return module.exports;
 }
 
+// 庄家抽水的共用模组：ABI、contract 与 useHouseGame 都会 import。
+const houseRake = load('../src/web3/houseRake.ts', { ethers: { ethers } });
+
 const budget = load('../src/web3/shadowWallet/budget.ts', { ethers: { ethers } });
 const senderModule = load('../src/web3/shadowWallet/sender.ts', { ethers: { ethers }, './budget': budget });
 const draw = load('../src/web3/drawRound.ts', {
@@ -26,7 +29,7 @@ const draw = load('../src/web3/drawRound.ts', {
 });
 const paiGowTiles = load('../src/web3/houseGame/paiGowTiles.ts', {});
 const rules = load('../src/web3/houseGame/rules.ts', { ethers: { ethers }, './paiGowTiles': paiGowTiles });
-const abi = load('../src/web3/houseGame/abi.ts', {});
+const abi = load('../src/web3/houseGame/abi.ts', { '@/web3/houseRake': houseRake });
 
 const ZERO = ethers.constants.HashZero;
 const ENTROPY = ethers.utils.keccak256(ethers.utils.toUtf8Bytes('lock-block'));
@@ -130,7 +133,7 @@ test('开奖后领取中奖注，gas 随注数增加', async () => {
   );
   assert.equal(await handler(task, ctx), 'again');
   assert.deepEqual(sent.map(i => i.method), ['claim']);
-  assert.equal(sent[0].gasLimit, 21_000 + 80_000 * 3);
+  assert.equal(sent[0].gasLimit, 21_000 + 130_000 * 3);
   assert.deepEqual(Array.from(sent[0].args.betIds, String), ['11', '12', '13']);
 });
 

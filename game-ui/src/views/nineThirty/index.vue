@@ -135,6 +135,8 @@
           <div class="mt-2.5 flex items-center justify-center">
             <span class="felt-print">{{ t('闲家') }}</span>
           </div>
+          <!-- 庄家抽水不为 0 才出现：赢了实拿多少（已扣抽水，含退回的保证金）与费率；平手不抽。 -->
+          <p v-if="houseRakeText" class="m-0 mt-2 text-center text-3 leading-5 tabular-nums text-#e0bd72/70">{{ houseRakeText }}</p>
         </div>
       </section>
 
@@ -203,6 +205,7 @@ import { getNineThirtyGameReader } from '@/web3/nineThirty/contract';
 import { getRuntimeNativeSymbol } from '@/web3/runtimeConfig';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ethers } from 'ethers';
+import { netPayout, rakePercentText } from '@/web3/houseRake';
 import { useI18n } from 'vue-i18n';
 import { show_popup } from '@/pop_components';
 import { useGameSheets } from '@/composables/useGameSheets';
@@ -446,6 +449,23 @@ const houseLimitText = computed(() => {
   const maxDeposit = limit.maxStake.mul(limit.multiplier);
   return `${t('庄家上限')} ${formatNineThirtyTokenAmount(limit.maxStake, token)}（${t('保证金')} ${formatNineThirtyTokenAmount(maxDeposit, token)}） · ${t('最低')} ${formatNineThirtyTokenAmount(limit.minStake, token)}`;
 });
+/**
+ * 庄家抽水（结算时扣，只抽净利）：玩家投入是保证金 2 × 押注；一般赢拿回 3 × 押注，九点半赢 2 倍拿回 4 × 押注，
+ * 各扣「(拿回 − 保证金) × 费率」。开局后合约用锁定的 rakeBpsOf(id)，派彩以链上结果为准（已是净额）。
+ */
+const houseRakeText = computed(() => {
+  const limit = houseLimit.value;
+  const token = tokenInfos.value[selectedToken.value.toLowerCase()];
+  if (!limit?.rakeBps || !token) return '';
+  const note = t('已扣庄家抽水{rate}%（只抽赢的净利）', { rate: rakePercentText(limit.rakeBps) });
+  let stake: ethers.BigNumber;
+  try { stake = ethers.utils.parseUnits(selectedBet.value || '0', token.decimals); } catch { return note; }
+  if (stake.isZero()) return note;
+  const deposit = stake.mul(limit.multiplier);
+  const win = netPayout(limit.rakeBps, deposit, stake.mul(3));
+  const jackpot = netPayout(limit.rakeBps, deposit, stake.mul(4));
+  return `${t('中奖拿回')} ${formatNineThirtyTokenAmount(win, token)}（${t('九点半')} ${formatNineThirtyTokenAmount(jackpot, token)}） · ${note}`;
+});
 const resultTitle = computed(() => {
   if (mineResult.value?.outcome === 1) return t('我方获胜');
   if (mineResult.value?.outcome === 2) return t('庄家获胜');
@@ -670,7 +690,7 @@ function openBetSheet() {
       // 金额由筹码叠出来时输入框留空，免得玩家以为那是手打的。
       customValue: Object.keys(chipCounts.value).length ? '' : selectedBet.value,
       locked: formLocked.value,
-      notes: [houseLimitText.value, t('结算净额为返还减保证金')].filter(Boolean),
+      notes: [houseLimitText.value, houseRakeText.value, t('结算净额为返还减保证金')].filter(Boolean),
     }),
     update: (patch) => {
       if (patch.selectedToken !== undefined) selectedToken.value = patch.selectedToken;

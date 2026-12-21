@@ -1,3 +1,4 @@
+import { readRakeBps } from '@/web3/houseRake';
 import { ethers } from 'ethers';
 import type { BlackjackLimits, BlackjackRound, BlackjackTable } from '@/type/blackjack';
 import { getGameReader } from '@/web3/reader';
@@ -44,17 +45,18 @@ export function normalizeBlackjackRound(raw: ethers.utils.Result): BlackjackRoun
  */
 export async function fetchBlackjackLimits(token: string, account: string | null): Promise<BlackjackLimits> {
   const game = getBlackjackGame();
-  const [allowed, paused, minStake, maxStake, available, canPlay] = await Promise.all([
+  const [allowed, paused, minStake, maxStake, available, canPlay, rakeBps] = await Promise.all([
     game.isTokenAllowed(token) as Promise<boolean>,
     game.isPaused() as Promise<boolean>,
     game.minStake(token) as Promise<ethers.BigNumber>,
     game.maxStake(token) as Promise<ethers.BigNumber>,
     game.availableLiquidity(token) as Promise<ethers.BigNumber>,
     account ? (game.canPlay(account) as Promise<boolean>).catch(() => true) : Promise.resolve(true),
+    readRakeBps(game, token),
   ]);
   return {
     allowed: Boolean(allowed), paused: Boolean(paused), canPlay: Boolean(canPlay),
-    minStake: minStake.toString(), maxStake: maxStake.toString(), available: available.toString(),
+    minStake: minStake.toString(), maxStake: maxStake.toString(), available: available.toString(), rakeBps,
   };
 }
 

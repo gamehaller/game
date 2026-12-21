@@ -1,3 +1,4 @@
+import { readRakeBps } from '@/web3/houseRake';
 import { ethers } from 'ethers';
 import type { ArcadeBonusMode, ArcadeCell } from '@/type/arcade';
 import type { FruitLimits, FruitOdds, FruitPreview, FruitSpin } from '@/type/fruitMachine';
@@ -66,7 +67,7 @@ export function normalizeFruitPreview(raw: ethers.utils.Result): FruitPreview {
  */
 export async function fetchFruitLimits(token: string, account: string | null): Promise<FruitLimits> {
   const game = getFruitGame();
-  const [allowed, paused, minStake, cap, symbolCap, available, balance, delegate, canPlay] = await Promise.all([
+  const [allowed, paused, minStake, cap, symbolCap, available, balance, delegate, canPlay, rakeBps] = await Promise.all([
     game.isTokenAllowed(token) as Promise<boolean>,
     game.isPaused() as Promise<boolean>,
     game.minStake(token) as Promise<ethers.BigNumber>,
@@ -76,11 +77,12 @@ export async function fetchFruitLimits(token: string, account: string | null): P
     account ? (game.pendingWithdrawal(token, account) as Promise<ethers.BigNumber>) : Promise.resolve(ethers.constants.Zero),
     account ? (game.delegateOf(account) as Promise<string>) : Promise.resolve(ethers.constants.AddressZero),
     account ? (game.canPlay(account) as Promise<boolean>).catch(() => true) : Promise.resolve(true),
+    readRakeBps(game, token),
   ]);
   return {
     allowed: Boolean(allowed), paused: Boolean(paused), canPlay: Boolean(canPlay),
     minStake: minStake.toString(), maxStakeCap: cap.toString(), maxSymbolStake: symbolCap.toString(),
-    available: available.toString(), balance: balance.toString(), delegate: String(delegate),
+    available: available.toString(), balance: balance.toString(), delegate: String(delegate), rakeBps,
   };
 }
 

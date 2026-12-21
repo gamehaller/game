@@ -64,6 +64,8 @@ export type FruitLimits = {
   balance: string;
   /** 能替玩家 `spinFor` 的游戏钱包，0 = 没有。 */
   delegate: string;
+  /** 这个代币目前的庄家抽水费率（万分之一）；结算时只抽赢的净利，进行中的局用开局时锁定的费率。 */
+  rakeBps: number;
 };
 
 /** 规则说明用的机率表（营运方可调，不要写死 30% 与节目权重）。 */

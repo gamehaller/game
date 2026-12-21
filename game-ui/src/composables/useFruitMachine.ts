@@ -1,3 +1,4 @@
+import { netPayout, readRakeBpsOf } from '@/web3/houseRake';
 import { computed, markRaw, onBeforeUnmount, onMounted, reactive, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ethers } from 'ethers';
@@ -66,7 +67,7 @@ export function useFruitMachine() {
     cells: definition.cells.map(cell => ({ ...cell })) as ArcadeCell[],
     limits: {
       allowed: false, paused: false, canPlay: true, minStake: '0', maxStakeCap: '0',
-      maxSymbolStake: '0', available: '0', balance: '0', delegate: ethers.constants.AddressZero,
+      maxSymbolStake: '0', available: '0', balance: '0', delegate: ethers.constants.AddressZero, rakeBps: 0,
     } as FruitLimits,
     odds: null as FruitOdds | null,
     /** 每个图案押多少（人读的字串）。 */
@@ -641,7 +642,10 @@ export function useFruitMachine() {
       const block = await reader.getBlock(receipt.blockNumber);
       if (block.hash !== receipt.blockHash) throw new Error('区块已重组，请以链上结果为准');
       const [mode, target, lit] = await game.computeResult(receipt.blockHash, id) as [number, number, number];
-      const payout: ethers.BigNumber = await game.payoutOf(bets, mode, lit);
+      // payoutOf 是赔率表本身（毛额）；庄家抽水在结算时只扣净利，费率用这次转盘开局时锁定的 rakeBpsOf(id)。
+      // 结算后 getSpin / previewSpin 回传的派彩已是净额，与这里算出来的相同。
+      const [gross, rakeBps] = await Promise.all([game.payoutOf(bets, mode, lit) as Promise<ethers.BigNumber>, readRakeBpsOf(game, id)]);
+      const payout = netPayout(rakeBps, stake, gross);
       if (stopped || version !== generation) return false;
 
       await new Promise<void>(resolve => {

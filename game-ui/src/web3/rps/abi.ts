@@ -6,6 +6,8 @@
  * 使用说明：所有调用都打 **Router 代理地址**，不是 impl。
  *   V2 不提供 `joinRound` / `cancelRound`：对手永远是庄家（router 本身），这两个函数一定 revert。
  */
+import { HOUSE_RAKE_ABI } from '@/web3/houseRake';
+
 export const RPS_GAME_ABI = [
   'function createRound(address token,uint256 amount,uint64 deadline,bytes32 commitment) payable returns (uint256)',
   'function reveal(uint256 id,uint8 choice,bytes32 seed)',
@@ -85,6 +87,8 @@ export const RPS_GAME_ABI = [
   'error InvalidRevealWindow()',
   'error NotCreator()',
   'error NotOwner()',
+  // 庄家抽水（SPEC D21）：费率、开局锁定的费率、每局抽水与事件。
+  ...HOUSE_RAKE_ABI,
 ] as const;
 
 /** 【补充说明】ERC20 读授权与余额；ERC20 押注前 approve 用。 */

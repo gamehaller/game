@@ -1,3 +1,4 @@
+import { readRakeBps } from '@/web3/houseRake';
 import { ethers } from 'ethers';
 import { getGameReader } from '@/web3/reader';
 import { findCreateBlock, revealSecondsLeft } from '@/web3/battleRound';
@@ -192,6 +193,8 @@ export type RpsHouseLimit = {
   minStake: ethers.BigNumber;
   maxStake: ethers.BigNumber;
   available: ethers.BigNumber;
+  /** 这个代币目前的庄家抽水费率（万分之一）；开局时锁进这局，赢了才扣净利。 */
+  rakeBps: number;
 };
 
 /**
@@ -203,12 +206,13 @@ export async function fetchRpsHouseLimit(
   provider?: ethers.providers.Provider,
 ): Promise<RpsHouseLimit> {
   const game = getRpsGameReader(provider);
-  const [minStake, maxStake, available] = await Promise.all([
+  const [minStake, maxStake, available, rakeBps] = await Promise.all([
     game.minStake(tokenAddress) as Promise<ethers.BigNumber>,
     game.maxStake(tokenAddress) as Promise<ethers.BigNumber>,
     game.availableLiquidity(tokenAddress) as Promise<ethers.BigNumber>,
+    readRakeBps(game, tokenAddress),
   ]);
-  return { minStake, maxStake, available };
+  return { minStake, maxStake, available, rakeBps };
 }
 
 /** 【补充说明】找出某局的开局区块号（vault 没记时查 `RoundCreated` 日志）。 */

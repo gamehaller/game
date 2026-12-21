@@ -12,6 +12,8 @@
 
 const HAND = 'tuple(bool bull,uint8 points,uint8 multiplier,uint8 highCard,uint8 bullMask)';
 
+import { HOUSE_RAKE_ABI } from '@/web3/houseRake';
+
 export const NIUNIU_GAME_ABI = [
   'function createRound(address token,uint256 amount) payable returns (uint256)',
   'function settle(uint256 id)',
@@ -79,4 +81,6 @@ export const NIUNIU_GAME_ABI = [
   'error InvalidMaxStake()',
   'error InvalidRecipient()',
   'error InvalidAccessList()',
+  // 庄家抽水（SPEC D21）：费率、开局锁定的费率、每局抽水与事件。
+  ...HOUSE_RAKE_ABI,
 ] as const;

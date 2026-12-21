@@ -17,9 +17,12 @@ function load(relative, dependencies = {}) {
   return module.exports;
 }
 
-const blackjackAbi = load('../src/web3/blackjack/abi.ts');
-const niuniuAbi = load('../src/web3/niuniu/abi.ts');
-const fruitAbi = load('../src/web3/fruitMachine/abi.ts');
+// 庄家抽水的共用模组：ABI、contract 与 useHouseGame 都会 import。
+const houseRake = load('../src/web3/houseRake.ts', { ethers: { ethers } });
+
+const blackjackAbi = load('../src/web3/blackjack/abi.ts', { '@/web3/houseRake': houseRake });
+const niuniuAbi = load('../src/web3/niuniu/abi.ts', { '@/web3/houseRake': houseRake });
+const fruitAbi = load('../src/web3/fruitMachine/abi.ts', { '@/web3/houseRake': houseRake });
 const blackjack = new ethers.utils.Interface(blackjackAbi.BLACKJACK_GAME_ABI);
 const niuniu = new ethers.utils.Interface(niuniuAbi.NIUNIU_GAME_ABI);
 const fruit = new ethers.utils.Interface(fruitAbi.FRUIT_GAME_ABI);
@@ -150,10 +153,10 @@ test('两款游戏的 phase 编号不同，不能共用判断', () => {
 });
 
 test('牌的编号两款完全不同：二十一点 0 = A、斗牛 0 = 2 且 A 最小', () => {
-  const bj = load('../src/web3/blackjack/contract.ts', {
+  const bj = load('../src/web3/blackjack/contract.ts', { '@/web3/houseRake': houseRake,
     ethers: { ethers }, '@/web3/reader': {}, './config': {}, './abi': blackjackAbi,
   });
-  const nn = load('../src/web3/niuniu/contract.ts', {
+  const nn = load('../src/web3/niuniu/contract.ts', { '@/web3/houseRake': houseRake,
     ethers: { ethers }, '@/web3/reader': {}, './config': {}, './abi': niuniuAbi,
   });
   // 二十一点：♠ ♥ ♦ ♣，0 = ♠A、12 = ♠K、13 = ♥A、51 = ♣K。
@@ -194,7 +197,7 @@ test('水果机的押注顺序与 mode 编号对得上合约与既有节目名�
 });
 
 test('lit 位图摊成格子索引，mode 对到节目名称', () => {
-  const contract = load('../src/web3/fruitMachine/contract.ts', {
+  const contract = load('../src/web3/fruitMachine/contract.ts', { '@/web3/houseRake': houseRake,
     ethers: { ethers }, '@/type/fruitMachine': fruitTypes,
     '@/utils/arcadePrograms': load('../src/utils/arcadePrograms.ts', { '@/type': arcadeTypes }),
     '@/web3/reader': {}, './config': {}, './abi': fruitAbi,
@@ -209,7 +212,7 @@ test('lit 位图摊成格子索引，mode 对到节目名称', () => {
 });
 
 test('游戏余额那条路：93 的余额配 8 的押注能走，走不通时要讲对原因', () => {
-  const contract = load('../src/web3/fruitMachine/contract.ts', {
+  const contract = load('../src/web3/fruitMachine/contract.ts', { '@/web3/houseRake': houseRake,
     ethers: { ethers }, '@/type/fruitMachine': fruitTypes,
     '@/utils/arcadePrograms': load('../src/utils/arcadePrograms.ts', { '@/type': arcadeTypes }),
     '@/web3/reader': {}, './config': {}, './abi': fruitAbi,

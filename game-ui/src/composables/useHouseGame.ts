@@ -17,6 +17,7 @@ import { formatStake, houseSelections, verifyHouseRound } from '@/web3/houseGame
 import { ensureHouseShadowWallet, getHouseShadowWallet, houseGasPerRound, houseRoundTaskKey } from '@/web3/houseGame/shadow';
 import type { ShadowWallet } from '@/web3/shadowWallet';
 import { DRAW_OUTCOME, DRAW_STATUS, isForfeitRound, isVirtualRound } from '@/web3/drawRound';
+import { netMultiplierBps, readRakeBps } from '@/web3/houseRake';
 import { SignatureRefusedError, type ShadowWalletState } from '@/web3/shadowWallet';
 
 export function useHouseGame(getKind: () => HouseGameKind) {
@@ -27,7 +28,13 @@ export function useHouseGame(getKind: () => HouseGameKind) {
     kind: getKind(), tokens: getRpsStakeTokens(), token: ethers.constants.AddressZero,
     tokenInfo: null as RpsTokenInfo | null, tokenInfos: {} as Record<string, RpsTokenInfo>, tokenBalances: {} as Record<string, string | null>, round: null as HouseRound | null,
     recent: [] as HouseRound[], bets: [] as HouseBet[], claimableBets: [] as HouseBet[], betTotal: '0', limit: 20,
-    multipliers: [] as number[], duration: 0, cutoff: 0, domain: '',
+    /** 扣完庄家抽水的赔率（万分之一，含本金）：赔率、可拿回、规则说明一律用这组。费率 0 时与合约原赔率相同。 */
+    multipliers: [] as number[],
+    /** 合约原赔率（未扣抽水），只给需要原表的地方用。 */
+    grossMultipliers: [] as number[],
+    /** 目前代币的庄家抽水费率（万分之一）；下注时就锁进注单，赢了才扣。 */
+    rakeBps: 0,
+    duration: 0, cutoff: 0, domain: '',
     liquidity: '0', minBet: '0', maxBet: '0', limitsToken: '', allowed: false, paused: false,
     allowedTokens: {} as Record<string, boolean>, caps: {} as Record<string, string>,
     withdrawals: [] as { token: string; amount: string; symbol: string; decimals: number }[],
@@ -213,7 +220,7 @@ export function useHouseGame(getKind: () => HouseGameKind) {
       const heavy = force || forceRefresh || nextFingerprint !== fingerprint || Date.now() - lastDetailsSync >= 15000;
       if (heavy) {
         forceRefresh = false;
-        const [recent, history, liquidity, limits, multipliers, duration, cutoff, domain, paused, allowed, info, playerAllowed] = await Promise.all([
+        const [recent, history, liquidity, limits, multipliers, duration, cutoff, domain, paused, allowed, info, playerAllowed, rakeBps] = await Promise.all([
           game.getRecentResults(10), owner ? reader.getBlockNumber().then(blockTag => fetchAllHouseBets(game, owner, blockTag, () => { if (!valid()) throw new Error('页面或钱包已切换，已停止领取'); })) : { bets: [], total: '0' },
           game.availableLiquidity(tokenAddress), game.betLimits(tokenAddress),
           kind === 'coin' ? game.multiplierBps().then((bps: number) => [0, Number(bps), Number(bps)])
@@ -224,6 +231,8 @@ export function useHouseGame(getKind: () => HouseGameKind) {
           resolveRpsToken(tokenAddress, reader),
           // 还没连钱包不用读；读失败当作可玩（合约仍会把关）。
           owner ? game.canPlay(owner).catch(() => true) : true,
+          // 运营方可随时改费率，跟着每次细节同步重读；旧版合约没有这个函数，当作 0。
+          readRakeBps(game, tokenAddress),
         ]);
         if (!valid()) return;
         state.recent = Array.from(recent as ethers.utils.Result[], normalizeHouseRound);
@@ -233,7 +242,9 @@ export function useHouseGame(getKind: () => HouseGameKind) {
         state.betTotal = history.total;
         state.liquidity = liquidity.toString(); state.minBet = limits.minBet.toString(); state.maxBet = limits.maxBet.toString();
         state.limitsToken = tokenAddress;
-        state.multipliers = Array.from(multipliers as number[], Number);
+        state.grossMultipliers = Array.from(multipliers as number[], Number);
+        state.rakeBps = rakeBps;
+        state.multipliers = state.grossMultipliers.map(bps => netMultiplierBps(bps, rakeBps));
         state.duration = Number(duration); state.cutoff = Number(cutoff); state.domain = domain;
         state.paused = Boolean(paused); state.allowedTokens = Object.fromEntries(allowed); state.allowed = !!state.allowedTokens[tokenAddress.toLowerCase()];
         state.playerAllowed = Boolean(playerAllowed);

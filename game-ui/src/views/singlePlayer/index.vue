@@ -74,6 +74,8 @@
           <span v-if="dealt" class="hand-score-pill" :class="{ 'hand-score-pill--top': table!.player.bull && table!.player.points === 0 }">{{ t(handName(table!.player)) }} · {{ table!.player.multiplier }}x</span>
         </div>
         <div class="mt-2.5 flex items-center justify-center"><span class="felt-print">{{ t('我') }}</span></div>
+        <!-- 庄家抽水不为 0 才出现：赢的派彩依牌型倍率而定，结算时扣净利的费率；输不抽。 -->
+        <p v-if="houseRakeText" class="m-0 mt-2 text-center text-3 leading-5 tabular-nums text-#e0bd72/70">{{ houseRakeText }}</p>
       </section>
 
       <div v-if="hasNotice" class="mt-3 space-y-2">
@@ -145,12 +147,16 @@ import { useNiuniuGame } from '@/composables/useNiuniuGame';
 import { NIU_DEPOSIT_MULTIPLIER, NIU_PHASE, type NiuHand } from '@/type/niuniu';
 import { niuHandName, niuniuCardFace } from '@/web3/niuniu/contract';
 import { formatStake } from '@/web3/houseGame/rules';
+import { rakePercentText } from '@/web3/houseRake';
 import { createGameAudioController, feltScreenStyle, GAME_AUDIO_URLS, loadMp3, loadRandomWinAudio } from '@/utils';
 
 const { t, te } = useI18n();
 const router = useRouter();
 const soundStore = useSoundStore();
 const game = useNiuniuGame();
+/** 庄家抽水（结算时扣，只抽净利）：斗牛派彩依牌型倍率而定，这里只说明费率；派彩以链上结果为准（已是净额）。 */
+const houseRakeText = computed(() => (game.state.limits.rakeBps
+  ? t('已扣庄家抽水{rate}%（只抽赢的净利）', { rate: rakePercentText(game.state.limits.rakeBps) }) : ''));
 const betChips = ['1', '5', '10', '50'] as const;
 /** 单一面额最多 20 枚：与九点半一致，角标与合计才不会失控。 */
 const MAX_CHIPS_PER_DENOMINATION = 20;
@@ -298,7 +304,7 @@ function openBetSheet() {
       custom: true,
       customValue: Object.keys(chipCounts.value).length ? '' : betAmount.value,
       locked: game.state.seriesRunning || game.state.busy,
-      notes: [`${t('基本押注范围')} ${game.limitText}`, `${t('庄家可用额度')} ${formatStake(game.state.limits.available, game.decimals)}`],
+      notes: [`${t('基本押注范围')} ${game.limitText}`, `${t('庄家可用额度')} ${formatStake(game.state.limits.available, game.decimals)}`, houseRakeText.value].filter(Boolean),
     }),
     update: (patch) => {
       if (patch.selectedToken !== undefined) game.state.token = patch.selectedToken;

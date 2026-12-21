@@ -1,3 +1,4 @@
+import { readRakeBps } from '@/web3/houseRake';
 import { ethers } from 'ethers';
 import { getGameReader } from '@/web3/reader';
 import type { NineThirtyHands, NineThirtyRoundResult, NineThirtyRoundStatus, NineThirtyToken, RpsOutcome } from '@/type';
@@ -226,6 +227,8 @@ export type NineThirtyHouseLimit = {
   available: ethers.BigNumber;
   /** `MAX_MULTIPLIER`：保证金 = 基本押注 × 这个倍数（固定 2）。 */
   multiplier: number;
+  /** 这个代币目前的庄家抽水费率（万分之一）；开局时锁进这局，赢了才扣净利。 */
+  rakeBps: number;
 };
 
 /**
@@ -238,13 +241,14 @@ export async function fetchNineThirtyHouseLimit(
   provider?: ethers.providers.Provider,
 ): Promise<NineThirtyHouseLimit> {
   const game = await getNineThirtyGameReader(provider);
-  const [minStake, maxStake, available, multiplier] = await Promise.all([
+  const [minStake, maxStake, available, multiplier, rakeBps] = await Promise.all([
     game.minStake(tokenAddress) as Promise<ethers.BigNumber>,
     game.maxStake(tokenAddress) as Promise<ethers.BigNumber>,
     game.availableLiquidity(tokenAddress) as Promise<ethers.BigNumber>,
     game.MAX_MULTIPLIER() as Promise<number>,
+    readRakeBps(game, tokenAddress),
   ]);
-  return { minStake, maxStake, available, multiplier: Number(multiplier) };
+  return { minStake, maxStake, available, multiplier: Number(multiplier), rakeBps };
 }
 
 /** 这局每一方的保证金（`amount × 2`）。 */

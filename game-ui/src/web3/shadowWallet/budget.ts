@@ -18,7 +18,8 @@ export const SHADOW_GAS_LIMIT_BATTLE = 350_000;
 export const SHADOW_GAS_LIMIT_LOCK = 50_000;
 export const SHADOW_GAS_LIMIT_REVEAL = 350_000;
 export const SHADOW_GAS_LIMIT_CLAIM_BASE = 21_000;
-export const SHADOW_GAS_LIMIT_CLAIM_PER_BET = 80_000;
+/** 赢的注有庄家抽水时 claim 要多记一笔抽水（这个代币第一次约多 2.7 万 gas），所以从 80,000 提高到 130,000。 */
+export const SHADOW_GAS_LIMIT_CLAIM_PER_BET = 130_000;
 
 /** 每局要准备多少 gas：一局最坏情况是 lock + reveal + claim 全部自己送。 */
 export function shadowGasBattle(): number {
