@@ -1,5 +1,5 @@
 {
-  "_comment": "V2 impl changelog (SPEC §5.3). Keyed by the version() game id without the 'game.' prefix. releases: newest first; the first entry must equal the impl's VERSION_* constants (tools/build-bytecode.sh checks). unversioned: impls deployed before version() existed, recognised by runtime code hash, with the release they are. Bundled into game-v2-bytecode.js for admin.html.",
+  "_comment": "V2 impl changelog (SPEC §5.3). Keyed by the version() game id without the 'game.' prefix. releases: newest first; the first entry must equal the impl's VERSION_* constants (tools/build-bytecode.sh checks). unversioned: impls deployed before version() existed, recognised by runtime code hash, with the release they are. Bundled into game-v2-bytecode.js for admin.html. minGameUi (optional, per release): the lowest game page (game-ui) version this contract release needs, set only when an older game page would break against it (SPEC D22 §7.4.5); admin.html asks to update the game page before upgrading past it. Format X.Y.Z (tools/build-bytecode.sh checks).",
   "scissor-stone-paper": {
     "releases": [
       {

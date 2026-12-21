@@ -29,7 +29,8 @@ admin-ui/              operator pages (static, no backend)
   admin.html             admin console: limits, odds, funds, access lists, upgrades, data
   game-v2-bytecode.js    contract bytecode and changelog used by the pages (built by admin-ui/tools/build-bytecode.sh)
   i18n-dict.js           Traditional Chinese and English for the pages (built by admin-ui/tools/build-i18n.sh)
-game-ui/               game pages (Vue 3 + Vite), one-click deploys to Vercel and Cloudflare; see game-ui/README.en.md
+game-ui/               source of the game pages (Vue 3 + Vite); we build, sign and release it
+game-ui-shell/         the game pages operators deploy with one click (Vercel, Cloudflare): each build downloads the signed release; see game-ui-shell/README.en.md
 ```
 
 ## Contracts

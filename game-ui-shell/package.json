@@ -1,0 +1,7 @@
+{
+  "name": "game-hall",
+  "private": true,
+  "type": "module",
+  "description": "Game pages built from the official signed game-ui release (node build.mjs; no dependencies)",
+  "engines": { "node": ">=20.1" }
+}

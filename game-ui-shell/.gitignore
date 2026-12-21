@@ -1,0 +1,7 @@
+# written by node build.mjs
+dist/
+worker/
+.wrangler/
+.vercel/
+.dev.vars
+node_modules/

@@ -32,6 +32,14 @@ GAMES=(scissor-stone-paper nine-and-half guess-coin lucky-number sic-bo blackjac
 declare -A EXTENSION=([LuckyNumberV2Impl]=LuckyNumberV2Ext [SicBoV2Impl]=SicBoV2Ext [FruitMachineV2Impl]=FruitMachineV2Ext)
 RELEASES=$ROOT/admin-ui/tools/releases.json
 
+# Release entries: version X.Y.Z, and minGameUi (SPEC D22 §7.4.5) absent or X.Y.Z too.
+SEMVER='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+bad=$(jq -r --arg re "$SEMVER" 'to_entries[] | select(.key != "_comment") | .key as $g | .value.releases[]
+  | select((.version | type != "string" or (test($re) | not))
+      or (has("minGameUi") and (.minGameUi | type != "string" or (test($re) | not))))
+  | "\($g) \(.version): version / minGameUi must be X.Y.Z (got \(.version | tojson) / \(.minGameUi | tojson))"' "$RELEASES")
+if [[ -n $bad ]]; then echo "$bad" >&2; exit 1; fi
+
 # Each impl's VERSION_* constants must be its newest release in releases.json.
 VERSIONS='{}'
 for i in "${!GAMES[@]}"; do

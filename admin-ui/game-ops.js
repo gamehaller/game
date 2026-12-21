@@ -806,6 +806,74 @@
     slider.value = slider.dataset.log ? Math.round(RNG_STEPS * Math.log(c / min) / Math.log(max / min)) : c;
   });
 
+
+  // ---------- game pages: thin shell and one-click update (SPEC D22 §7.4) ----------
+  // The operator's game site (built by the thin shell) serves /version.json and /config.json, both
+  // public and readable from any origin. The newest stable game-ui release is announced next to these
+  // pages: game-ui/stable.json and game-ui/releases/X.Y.Z/manifest.json (signed; the shell checks the
+  // signatures when it builds, this page only shows them).
+  function siteBase(url) {
+    let s = String(url || "").trim();
+    if (!s) return null;
+    if (!/^https?:\/\//i.test(s)) s = "https://" + s;
+    try {
+      const u = new URL(s);
+      if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+      u.hash = ""; u.search = "";
+      u.pathname = u.pathname.replace(/\/(index\.html|config\.json|version\.json)?$/i, "") + "/";
+      return u.href;
+    } catch { return null; }
+  }
+  async function fetchJson(url) {
+    const u = new URL(url); u.searchParams.set("t", String(Date.now()));
+    const r = await fetch(u, { cache: "no-store", credentials: "omit" });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`HTTP ${r.status}（${url}）`);
+    return r.json();
+  }
+  // { version, config } of a game site; either may be null (missing). Throws when the site cannot be read.
+  async function readSite(base) {
+    const [version, config] = await Promise.all([fetchJson(new URL("version.json", base)), fetchJson(new URL("config.json", base)).catch(() => null)]);
+    return { version: version && typeof version.gameUi === "string" ? version : null, config };
+  }
+  // { stable, manifest } of the official channel (relative to these pages); stable null when none is published yet.
+  async function gameUiChannel() {
+    const base = new URL("game-ui/", SCRIPT_SRC || location.href);
+    const stable = await fetchJson(new URL("stable.json", base)).catch(() => null);
+    if (!stable?.version || !/^\d+\.\d+\.\d+$/.test(stable.version)) return { stable: null, manifest: null };
+    const manifest = await fetchJson(new URL(`releases/${stable.version}/manifest.json`, base)).catch(() => null);
+    return { stable, manifest };
+  }
+  // Deploy Hook platforms (SPEC §7.4.4). Vercel's endpoint allows cross-origin requests and its reply
+  // can be read; Cloudflare's does not, so it is sent as a simple no-cors POST and the result is only
+  // seen through /version.json.
+  const HOOKS = [
+    { key: "vercel", name: "Vercel", re: /^https:\/\/api\.vercel\.com\/v1\/integrations\/deploy\/[A-Za-z0-9_]+\/[A-Za-z0-9_-]+\/?$/ },
+    { key: "cloudflare", name: "Cloudflare", re: /^https:\/\/api\.cloudflare\.com\/client\/v4\/workers\/builds\/deploy_hooks\/[A-Za-z0-9_-]+\/?$/ },
+  ];
+  const hookPlatform = (url) => HOOKS.find((h) => h.re.test(String(url || "").trim())) || null;
+  async function triggerHook(url) {
+    const h = hookPlatform(url);
+    if (!h) throw new Error("不是 Vercel 或 Cloudflare 的 Deploy Hook 网址");
+    if (h.key === "vercel") {
+      const r = await fetch(url, { method: "POST", credentials: "omit" });
+      const body = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(body?.error?.message || `HTTP ${r.status}`);
+      return { platform: h, readable: true, job: body?.job || null };
+    }
+    await fetch(url, { method: "POST", mode: "no-cors", credentials: "omit" });
+    return { platform: h, readable: false, job: null };
+  }
+  // The highest minGameUi among the releases after `from` up to `to` (releases.json, SPEC §7.4.5):
+  // the game page version those contract releases need. null when none asks for one.
+  async function minGameUiBetween(game, from, to) {
+    let need = null;
+    for (const r of await releasesBetween(game, from, to)) {
+      if (r.minGameUi && (need == null || cmpSemver(r.minGameUi, need) > 0)) need = r.minGameUi;
+    }
+    return need;
+  }
+
   window.GameOps = {
     NATIVE, GAMES, OFFERED, CHAINS, rpcPicks, rpcChainId, rpcProblem, watchRpc, genesisOf, chainMeta, fillChainFields, KNOWN_FACTORIES, OLDER_FACTORIES, BATTLE_LIMITS, DRAW_LIMITS, BLACKJACK_LIMITS,
     FACTORY_ABI, ROUTER_ABI, COMMON_ABI, ACCESS_ABI, RAKE_ABI, MAX_RAKE_BPS, ACCESS_DENYLIST, ACCESS_ALLOWLIST, BATTLE_ABI, DRAW_ABI, BLACKJACK_ABI, FRUIT_ABI, ZJH_ABI, FRUIT_MAX_MULTIPLIER, ABI_BY_TYPE, ODDS_ABI, ERC20_ABI, ERR_IFACE,
@@ -813,6 +881,7 @@
     loadBytecode, implNameOf, verifyFactory, findImpl, findExtension, implCreationData, isBundled, implKey, detectGame, tokenInfo, fmt, parseAmount,
     gameById, cmpSemver, describeImpl, releasesOf, latestRelease, releasesBetween, routerChecksUpgrades,
     connectWallet, hashWindow, sendAndWait, deployedAddress, rangeHtml,
+    siteBase, readSite, gameUiChannel, hookPlatform, triggerHook, minGameUiBetween,
     get scriptSrc() { return SCRIPT_SRC; },
   };
 })();

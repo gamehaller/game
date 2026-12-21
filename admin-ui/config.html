@@ -468,6 +468,8 @@ $("importBtn").onclick = async () => {
       const r = await fetch(u, { cache: "no-store" });
       if (!r.ok) throw new Error(`HTTP ${r.status}（${u}）`);
       cfg = await r.json();
+      const site = G.siteBase(u.href);
+      if (site) G.lsSet("gameops_site", site); // admin.html 的「游戏页」用同一个网址（SPEC D22 §7.4.4）
     } else if (text) cfg = parseConfig(text);
     else return toast("先贴上设定内容，或输入网站网址。", true);
   } catch (e) {

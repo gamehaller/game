@@ -1,0 +1,17 @@
+// Cloudflare Workers (static assets + a worker for /config.json). Used by the Deploy to Cloudflare
+// button and `npx wrangler deploy`. The build (node build.mjs) downloads the official game-ui release:
+// worker/ and dist/ do not exist in this repository until it runs.
+// GAME_CONFIG is not in "vars": a value there would overwrite the dashboard's on every deploy. It is a
+// secret (asked for by the button through .dev.vars.example), and secrets survive deploys.
+{
+  "name": "game-hall",
+  "main": "worker/cloudflare-worker.mjs",
+  "compatibility_date": "2025-09-01",
+  "keep_vars": true,
+  "build": { "command": "node build.mjs" },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/config.json"]
+  }
+}

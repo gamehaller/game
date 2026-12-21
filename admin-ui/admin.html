@@ -37,6 +37,8 @@
       <button type="button" class="sidegame" id="sideGame"></button>
       <nav class="navlist">
         <button type="button" class="navitem" id="pickNav" aria-selected="true"><span class="ni" style="background:#e8463c">▦</span><span class="nl">选择游戏</span><span class="chev">›</span></button>
+        <button type="button" class="navitem" id="siteNav"><span class="ni" style="background:#0f766e">⌂</span><span class="nl">游戏页</span><span class="chev">›</span></button>
+        <button type="button" class="navitem" id="upAllNav"><span class="ni" style="background:#4b5a86">⇪</span><span class="nl">全部游戏一起升级</span><span class="chev">›</span></button>
       </nav>
       <nav class="navlist hidden" role="tablist" id="tabs">
         <button type="button" role="tab" class="navitem" data-tab="overview" aria-selected="true"><span class="ni" style="background:#2f4fd1">◎</span><span class="nl">概况</span><span class="chev">›</span></button>
@@ -55,6 +57,10 @@
 
       <section class="card" id="pickCard">
         <h2><span class="step">1</span>选择要管理的游戏<button type="button" class="ghost hidden" id="backToGame"></button></h2>
+        <div class="row" style="margin:0 0 12px">
+          <button type="button" class="ghost" id="pickSiteBtn">⌂ 游戏页（一键更新）</button>
+          <button type="button" class="ghost" id="pickUpAllBtn">⇪ 全部游戏一起升级</button>
+        </div>
         <div id="mine"></div>
         <div class="byaddr">
           <span class="hint">或用 Router 地址打开</span>
@@ -64,6 +70,9 @@
           </div>
         </div>
       </section>
+
+      <section class="card hidden" id="siteCard"><h2>游戏页</h2><div id="sitePane"></div></section>
+      <section class="card hidden" id="upAllCard"><h2>全部游戏一起升级</h2><div id="upAllPane"></div></section>
 
       <section class="card hidden" id="gateCard">
         <h2><span class="step">2</span>签名登录</h2>
@@ -124,6 +133,9 @@ async function connect() {
   $("needWallet").classList.add("hidden"); $("main").classList.remove("hidden");
   renderMine(); renderSide();
   loadSiteRouters();
+  const view = new URLSearchParams(location.search).get("view");
+  if (view === "site") return showSite();
+  if (view === "upall") return showUpAll();
   const qp = new URLSearchParams(location.search).get("router");
   const last = G.lsGet(`gameops_last:${st.w.chainId}`, null);
   const pick = qp && ethers.isAddress(qp) ? qp : last;
@@ -259,7 +271,7 @@ $("mine").onclick = async (e) => {
 $("openBtn").onclick = () => openRouter($("routerInput").value.trim());
 
 async function openRouter(addr) {
-  $("panel").classList.add("hidden"); $("gateCard").classList.add("hidden");
+  $("panel").classList.add("hidden"); $("gateCard").classList.add("hidden"); hideSiteViews();
   $("tabs").classList.add("hidden");
   if (!ethers.isAddress(addr)) return toast("Router 地址格式不正确。", true);
   const p = st.w.provider;
@@ -372,9 +384,14 @@ function enterPanel() {
 $("tabs").onclick = (e) => { const b = e.target.closest("[data-tab]"); if (b) showTab(b.dataset.tab); };
 // Settings-style navigation: the sidebar picks what the right side shows. On a phone only one
 // side is visible at a time (iOS style): the list, or the page with a back button.
-const VIEW_TITLE = { pick: "选择游戏", gate: "签名登录" };
+const VIEW_TITLE = { pick: "选择游戏", gate: "签名登录", site: "游戏页", upall: "全部游戏一起升级" };
+// 游戏页 / 全部游戏一起升级 are about every game, not one: no sign-in; reached from the game list,
+// the sidebar, or admin.html?view=site|upall.
+function hideSiteViews() { $("siteCard").classList.add("hidden"); $("upAllCard").classList.add("hidden"); }
 function setNav(name) {
   $("pickNav").setAttribute("aria-selected", String(name === "pick" || name === "gate"));
+  $("siteNav").setAttribute("aria-selected", String(name === "site"));
+  $("upAllNav").setAttribute("aria-selected", String(name === "upall"));
   for (const b of $("tabs").querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
   const tab = $("tabs").querySelector(`[data-tab="${name}"] .nl`);
   $("mTitle").textContent = tab ? tab.textContent : VIEW_TITLE[name] || "";
@@ -387,13 +404,13 @@ function setNav(name) {
 }
 function showTab(name) {
   st.lastTab = name;
-  $("pickCard").classList.add("hidden"); $("gateCard").classList.add("hidden"); $("panel").classList.remove("hidden");
+  $("pickCard").classList.add("hidden"); $("gateCard").classList.add("hidden"); hideSiteViews(); $("panel").classList.remove("hidden");
   for (const p of document.querySelectorAll("[data-pane]")) p.classList.toggle("hidden", p.dataset.pane !== name);
   setNav(name);
   if (name === "data") renderData();
 }
 function showPick() {
-  $("panel").classList.add("hidden"); $("gateCard").classList.add("hidden"); $("pickCard").classList.remove("hidden");
+  $("panel").classList.add("hidden"); $("gateCard").classList.add("hidden"); hideSiteViews(); $("pickCard").classList.remove("hidden");
   setNav("pick");
 }
 $("pickNav").onclick = () => showPick();
@@ -1287,9 +1304,9 @@ async function renderVersion() {
 // deployed before (still the same bytes), or deploy it now from game-v2-bytecode.js.
 // The bundled newest impl on this chain (this browser's record, or found through any known
 // factory's GameDeployed events), deploying it when asked and missing.
-async function latestImplAddress(deployIfMissing) {
-  const bc = await G.loadBytecode(), p = st.w.provider, want = bc.contracts[st.game.impl];
-  const found = await G.findImpl(p, st.w.chainId, st.game, scanFactories()).catch(() => null);
+async function latestImplAddress(game, deployIfMissing) {
+  const bc = await G.loadBytecode(), p = st.w.provider, want = bc.contracts[game.impl];
+  const found = await G.findImpl(p, st.w.chainId, game, scanFactories()).catch(() => null);
   if (found) return found;
   const k = G.implKey(st.w.chainId, want.runtimeHash);
   if (!deployIfMissing) return null;
@@ -1305,11 +1322,11 @@ async function latestImplAddress(deployIfMissing) {
       G.lsSet(G.implKey(st.w.chainId, bc.contracts[want.extension].runtimeHash), ext);
     }
   }
-  const data = await G.implCreationData(st.game.impl, ext);
+  const data = await G.implCreationData(game.impl, ext);
   toast(`部署 v${want.version} 合约：请在钱包确认…`);
   const rc = await G.sendAndWait(p, () => st.w.signer.sendTransaction({ data }), () => toast("已送出，等待确认…"));
   const addr = await G.deployedAddress(p, rc);
-  if ((await G.implNameOf(p, addr)).name !== st.game.impl) throw new Error("部署出来的合约 code 不符");
+  if ((await G.implNameOf(p, addr)).name !== game.impl) throw new Error("部署出来的合约 code 不符");
   G.lsSet(k, addr);
   return addr;
 }
@@ -1318,13 +1335,13 @@ async function upgradeToLatest() {
   const i = st.info, latest = i.latest;
   const between = await G.releasesBetween(st.game, i.installed.version, latest.version);
   const notes = between.map((r) => `v${r.version}：\n- ` + r.changes.join("\n- ")).join("\n\n");
-  let target = await latestImplAddress(false).catch(() => null);
+  let target = await latestImplAddress(st.game, false).catch(() => null);
   const hasExt = !!(await G.loadBytecode()).contracts[st.game.impl]?.extension;
   if (!confirm(`把 ${st.game.name} 从 ${i.installed.label} 升级到 v${latest.version}？\n\n${notes}\n\n` +
     (target ? "会送出 1 笔交易（upgradeTo）。" : `这条链上还没有这一版的合约：会先部署它，再升级（${hasExt ? "最多 3" : "2"} 笔交易）。`))) return;
   if (st.busy) return toast("上一个操作还在处理中，请稍候。", true);
   try {
-    if (!target) { st.busy = true; try { target = await latestImplAddress(true); } finally { st.busy = false; } }
+    if (!target) { st.busy = true; try { target = await latestImplAddress(st.game, true); } finally { st.busy = false; } }
   } catch (e) { return toast("部署新版合约失败：" + G.errMsg(e), true); }
   if (await act(`升级到 v${latest.version}`, () => routerContract(st.w.signer).upgradeTo(target))) st.logTokens = null;
 }
@@ -1372,6 +1389,271 @@ async function upgradeToPending() {
   if (!confirm(`把 ${st.game.name} 从 ${st.info.installed.label} 升级到 ${t.label}？\n\n${warn}`)) return;
   if (t.level === "err" && prompt("这次升级很可能让游戏坏掉。确定要继续请输入 UPGRADE") !== "UPGRADE") return;
   if (await act(`升级到 ${t.label}`, () => routerContract(st.w.signer).upgradeTo(ethers.getAddress(t.address)))) st.logTokens = null;
+}
+
+// ===================== game pages (SPEC D22 §7.4.4) =====================
+// The operator's game site built by the thin shell: its /version.json against the official stable
+// release, and a Deploy Hook to rebuild it. Kept in this browser only (localStorage): the site address
+// and the hook (a secret-ish URL: anyone with it can trigger a rebuild, never anything else).
+const POLL_FIRST_MS = 3000, POLL_MS = 15000, POLL_LIMIT_MS = 10 * 60e3;
+const siteKey = "gameops_site";
+const hookKey = (base) => `gameops_hook:${base}`;
+const skipKey = (base) => `gameops_site_skip:${base}`;
+st.site = { base: G.lsGet(siteKey, null), version: null, config: null, error: null, channel: null, polling: null, loaded: false };
+
+function showSite() {
+  $("panel").classList.add("hidden"); $("gateCard").classList.add("hidden"); $("pickCard").classList.add("hidden");
+  $("upAllCard").classList.add("hidden"); $("siteCard").classList.remove("hidden");
+  setNav("site");
+  if (!st.site.loaded && st.site.base) loadSite(); else renderSite();
+}
+$("siteNav").onclick = () => showSite();
+$("pickSiteBtn").onclick = () => showSite();
+
+async function loadSite() {
+  const s = st.site;
+  s.loaded = true; s.error = null;
+  renderSite("读取中…");
+  const [site, channel] = await Promise.all([
+    s.base ? G.readSite(s.base).catch((e) => ({ error: e })) : null,
+    G.gameUiChannel().catch(() => ({ stable: null, manifest: null })),
+  ]);
+  s.channel = channel;
+  if (site?.error) { s.version = null; s.config = null; s.error = site.error instanceof TypeError ? "读不到这个网站（网址错误，或网站不允许跨网域读取）" : G.errMsg(site.error); }
+  else if (site) { s.version = site.version; s.config = site.config; }
+  renderSite();
+  if (!$("upAllCard").classList.contains("hidden")) renderUpAll();
+}
+
+function hookHelp() {
+  return `<details><summary class="hint">怎么建立 Deploy Hook</summary>
+    <p class="hint"><b>Vercel</b>：项目 → Settings → Git → Deploy Hooks，名称随意，分支选 main → Create，复制网址。</p>
+    <p class="hint"><b>Cloudflare</b>：Workers &amp; Pages → 你的 Worker → Settings → Builds → Deploy Hooks，选分支 → Create，复制网址。</p>
+    <p class="hint">网址只存在这个浏览器。拿到网址的人只能让网站重新建置（建出来的仍是官方签章的版本），外流时到平台删掉再建一个。</p></details>`;
+}
+
+function renderSite(busyText) {
+  const s = st.site, v = s.version, stable = s.channel?.stable, man = s.channel?.manifest;
+  const hook = s.base ? G.lsGet(hookKey(s.base), null) : null;
+  let body = `<div class="row"><input type="text" class="mono grow" id="siteInput" placeholder="游戏网站网址 https://…" value="${esc(s.base || "")}" />
+      <button class="ghost" id="siteLoadBtn">读取</button></div>`;
+  if (busyText) body += `<p class="hint">${esc(busyText)}</p>`;
+  else if (!s.base) body += `<p class="hint">输入游戏页的网址（一键部署后平台给的网址或你的网域），读取它的版本。</p>`;
+  else if (s.error) body += `<div class="banner err">${esc(s.error)}</div>`;
+  else {
+    const latest = stable?.version;
+    body += `<table class="kv">
+      <tr><td>目前版本</td><td>${v ? `<b>v${esc(v.gameUi)}</b>${v.pinned ? ` <span class="pill">已锁定版本</span>` : ""}<div class="hint">建置于 ${esc(v.builtAt || "—")}</div>` : `<span class="warn">无法判断</span>`}</td></tr>
+      <tr><td>最新稳定版</td><td>${latest ? `<b>v${esc(latest)}</b> <span class="hint">${esc((stable.issued || "").slice(0, 10))}</span>` : `<span class="hint">官方还没有发布稳定版</span>`}</td></tr>
+    </table>`;
+    if (!v) {
+      const skipped = G.lsGet(skipKey(s.base), false);
+      body += `<div class="banner warn">无法判断游戏页版本：这个网站没有 version.json。可能是旧的一键部署按钮建的、自己建置的游戏页，或网站暂时故障。</div>
+        <details><summary class="hint">旧按钮部署的游戏页：用新按钮重新部署（SPEC §7.4.7）</summary>
+        <p class="hint">新的游戏页会在新网址上（除非把自订网域移过去），玩家的游戏钱包会换一把。切换前：在本页把各游戏暂停、等进行中的局都结算完；请玩家在旧网址的设置里把游戏钱包余额转回主钱包；新站上线后再恢复，旧站至少保留 7 天。</p></details>
+        <label class="hint"><input type="checkbox" id="siteSkip" ${skipped ? "checked" : ""}> 略过，我自己管理游戏页</label>`;
+    } else if (latest) {
+      const cmp = G.cmpSemver(v.gameUi, latest);
+      if (stable.revoked?.includes(v.gameUi)) body += `<div class="banner err">目前的 v${esc(v.gameUi)} 已被官方撤回，请更新到 v${esc(latest)}${v.pinned ? "（先在平台改掉锁定的版本）" : ""}。</div>`;
+      else if (cmp < 0) body += `<div class="banner info">可以更新到 <b>v${esc(latest)}</b>。${v.pinned ? "目前锁定在 v" + esc(v.gameUi) + "：要先在平台把 GAME_UI_VERSION 改成 stable（或新的版本号）再更新。" : ""}</div>` +
+        (man?.changes?.length ? `<ul style="margin:4px 0 8px;padding-left:20px">${man.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : "");
+      else if (cmp === 0) body += `<div class="banner ok">已是最新稳定版。</div>`;
+      else body += `<div class="banner info">目前的 v${esc(v.gameUi)} 比稳定版新（锁定在测试中的版本）。</div>`;
+      if (man && Number(v.shell || 0) < Number(man.minShell || 0)) {
+        body += `<div class="banner warn">游戏页的建置脚本太旧（薄壳 ${esc(String(v.shell || 0))}，新版需要 ${esc(String(man.minShell))}）：
+          到放游戏页的 GitHub 仓库，把 <code>build.mjs</code> 换成官方最新的内容并提交，平台会自动重新建置。</div>`;
+      }
+    }
+    body += `<h3 class="sub" style="margin:18px 0 6px">一键更新</h3>`;
+    if (hook) {
+      const h = G.hookPlatform(hook);
+      body += `<p class="hint">Deploy Hook：${esc(h ? h.name : "?")} <span class="mono">${esc(hook.slice(0, 48))}…</span> <button class="ghost" id="hookClearBtn">更换</button></p>
+        <button id="siteUpdateBtn" ${s.polling ? "disabled" : ""}>更新游戏页</button>
+        <span class="hint" id="sitePoll">${esc(s.polling?.text || "")}</span>`;
+    } else {
+      body += `<div class="row"><input type="text" class="mono grow" id="hookInput" placeholder="Deploy Hook 网址 https://api.vercel.com/… 或 https://api.cloudflare.com/…" />
+        <button class="ghost" id="hookSaveBtn">保存</button></div>`;
+    }
+    body += hookHelp() + `<details><summary class="hint">锁定版本与回滚</summary>
+      <p class="hint">锁定：在平台的环境变量（建置变量）加 <code>GAME_UI_VERSION=X.Y.Z</code>，再按「更新游戏页」。改回 <code>stable</code> 就跟着最新稳定版。</p>
+      <p class="hint">出问题要马上退回：用平台自己的回滚最快，不必重新建置。Vercel：Deployments → 上一个部署 → Instant Rollback（免费方案只能退一步）；Cloudflare：Worker → Deployments → Rollback。</p>
+      <p class="hint">默认跟着稳定版时，在 Vercel 改设定（重新建置）也会顺便更新到最新稳定版；不想这样就锁定版本。</p></details>`;
+  }
+  $("sitePane").innerHTML = body;
+  $("siteLoadBtn").onclick = () => {
+    const base = G.siteBase($("siteInput").value);
+    if (!base) return toast("网址格式不正确。", true);
+    st.site.base = base; G.lsSet(siteKey, base); loadSite();
+  };
+  $("siteSkip")?.addEventListener("change", (e) => { G.lsSet(skipKey(s.base), e.target.checked); });
+  $("hookSaveBtn")?.addEventListener("click", () => {
+    const url = $("hookInput").value.trim();
+    if (!G.hookPlatform(url)) return toast("这不是 Vercel 或 Cloudflare 的 Deploy Hook 网址。", true);
+    G.lsSet(hookKey(s.base), url); renderSite();
+  });
+  $("hookClearBtn")?.addEventListener("click", () => { localStorage.removeItem(hookKey(s.base)); renderSite(); });
+  $("siteUpdateBtn")?.addEventListener("click", updateSite);
+}
+
+async function updateSite() {
+  const s = st.site, hook = G.lsGet(hookKey(s.base), null);
+  if (!hook || s.polling) return;
+  const before = s.version?.builtAt || "", target = s.version?.pinned ? null : s.channel?.stable?.version || null;
+  const started = Date.now();
+  s.polling = { text: "触发重新建置…" }; renderSite();
+  try {
+    const r = await G.triggerHook(hook);
+    s.polling.text = r.readable ? `${r.platform.name} 已开始建置，等它完成（通常 1～3 分钟）…` : `已送出给 ${r.platform.name}（平台不回报结果），等网站换成新版…`;
+  } catch (e) { s.polling = null; renderSite(); return toast("触发失败：" + G.errMsg(e), true); }
+  renderSite();
+  const tick = async () => {
+    if (st.site !== s || !s.polling) return;
+    const v = await G.readSite(s.base).then((x) => x.version, () => null);
+    const done = v && v.builtAt && v.builtAt !== before && (!target || v.gameUi === target);
+    if (done) {
+      s.version = v; s.polling = null; renderSite();
+      toast(`游戏页已更新：v${v.gameUi}`);
+      if (!$("upAllCard").classList.contains("hidden")) renderUpAll();
+      return;
+    }
+    if (Date.now() - started > POLL_LIMIT_MS) {
+      s.polling = null; renderSite();
+      return toast("10 分钟内没有看到新版：请到平台后台看建置纪录（Deployments／Builds）。", true);
+    }
+    if ($("sitePoll")) $("sitePoll").textContent = `${s.polling.text}（${Math.round((Date.now() - started) / 1000)} 秒）`;
+    setTimeout(tick, POLL_MS);
+  };
+  setTimeout(tick, POLL_FIRST_MS);
+}
+
+// ===================== upgrade every game (SPEC D22 §7.4.5) =====================
+// The routers this wallet owns: the game site's config.json (what players use), this browser's
+// deployments, and GameDeployed(owner = this wallet). Each one behind the newest bundled release is
+// upgraded with its own upgradeTo (the impl, and extension, deployed once if the chain lacks it).
+// Order: contract releases that need a newer game page (releases.json minGameUi) wait for the site's
+// /version.json to reach it. Only this page enforces that; upgradeTo itself only checks the owner (D4).
+// Nothing is kept between runs but the log: the plan is read from chain again each time, so a run
+// cut short resumes where it stopped.
+const upAllKey = () => `gameops_upall:${st.w.chainId}:${st.w.account.toLowerCase()}`;
+
+function showUpAll() {
+  $("panel").classList.add("hidden"); $("gateCard").classList.add("hidden"); $("pickCard").classList.add("hidden");
+  $("siteCard").classList.add("hidden"); $("upAllCard").classList.remove("hidden");
+  setNav("upall");
+  if (st.site.base && !st.site.loaded) loadSite();
+  renderUpAll();
+}
+$("upAllNav").onclick = () => showUpAll();
+$("pickUpAllBtn").onclick = () => showUpAll();
+
+async function upAllCandidates() {
+  const out = new Map(), add = (a, from) => { if (ethers.isAddress(a)) { const k = a.toLowerCase(); out.set(k, { router: ethers.getAddress(a), from: out.get(k)?.from || from }); } };
+  const cfg = st.site.config;
+  if (cfg && Number(cfg.chainId) === st.w.chainId) for (const a of Object.values(cfg.routersV2 || {})) add(a, "site");
+  for (const [, a] of siteRouters || []) add(a, "site");
+  for (const r of myRouters()) add(r.router, "browser");
+  for (const factory of scanFactories()) {
+    try {
+      const f = new ethers.Contract(factory, G.FACTORY_ABI, st.w.provider);
+      for (const l of await f.queryFilter(f.filters.GameDeployed(null, null, st.w.account), 0)) add(l.args.router, "chain");
+    } catch {}
+  }
+  return [...out.values()];
+}
+
+async function upAllPlan() {
+  const p = st.w.provider, me = st.w.account.toLowerCase();
+  const rows = [];
+  for (const c of await upAllCandidates()) {
+    const row = { ...c };
+    try {
+      const r = new ethers.Contract(c.router, G.ROUTER_ABI, p);
+      const [owner, det] = await Promise.all([r.owner(), G.detectGame(p, c.router)]);
+      row.mine = owner.toLowerCase() === me;
+      row.game = det?.game || null;
+      if (row.game) {
+        row.installed = await G.describeImpl(p, det.impl);
+        row.latest = (await G.latestRelease(row.game))?.version || null;
+        row.behind = !!row.latest && (row.installed.version == null || G.cmpSemver(row.installed.version, row.latest) < 0);
+        row.needUi = row.behind ? await G.minGameUiBetween(row.game, row.installed.version, row.latest) : null;
+        row.changes = row.behind ? await G.releasesBetween(row.game, row.installed.version, row.latest) : [];
+      }
+    } catch (e) { row.error = G.errMsg(e); }
+    rows.push(row);
+  }
+  return rows;
+}
+
+async function renderUpAll() {
+  if (!st.w) return;
+  $("upAllPane").innerHTML = `<p class="hint">读取这个钱包的游戏…</p>`;
+  const rows = await upAllPlan();
+  st.upAll = rows;
+  const todo = rows.filter((r) => r.mine && r.behind);
+  const needUi = todo.reduce((n, r) => (r.needUi && (!n || G.cmpSemver(r.needUi, n) > 0) ? r.needUi : n), null);
+  const siteUi = st.site.version?.gameUi || null;
+  let gate = "";
+  if (todo.length && needUi) {
+    if (!siteUi) gate = `<div class="banner warn">这次升级需要 v${esc(needUi)} 以上的游戏页，但读不到游戏页的版本${st.site.base ? "" : "（还没在「游戏页」填网址）"}。
+        <label><input type="checkbox" id="upAllAck"> 我知道游戏页可能不兼容，仍要升级</label></div>`;
+    else if (G.cmpSemver(siteUi, needUi) < 0) gate = `<div class="banner warn">请先更新游戏页：这次升级需要 v${esc(needUi)} 以上，目前是 v${esc(siteUi)}。
+        <button class="ghost" id="upAllGoSite">去更新游戏页</button></div>`;
+  }
+  const blocked = gate && siteUi && needUi && G.cmpSemver(siteUi, needUi) < 0;
+  const tested = st.site.version?.contracts?.tested || {};
+  const rowHtml = (r) => {
+    const name = r.game ? esc(r.game.name) : "无法辨识的游戏";
+    let state;
+    if (r.error) state = `<span class="err">${esc(r.error)}</span>`;
+    else if (!r.mine) state = `<span class="hint">不是这个钱包的（略过）</span>`;
+    else if (!r.game) state = `<span class="hint">无法辨识，请到该游戏的「版本」分页处理</span>`;
+    else if (!r.behind) state = `<span class="ok">已是最新 ${esc(r.installed.label)}</span>`;
+    else {
+      const t = tested[r.game.id];
+      state = `${esc(r.installed.label)} → <b>v${esc(r.latest)}</b>${r.needUi ? ` <span class="hint">（需要游戏页 v${esc(r.needUi)}+）</span>` : ""}` +
+        (t && G.cmpSemver(r.latest, t) > 0 ? ` <span class="hint">（目前的游戏页只测到 v${esc(t)}）</span>` : "");
+    }
+    return `<tr data-up="${esc(r.router.toLowerCase())}"><td>${tileHtml(r.game?.key)} ${name}<div class="mono hint">${esc(short(r.router))}</div></td><td>${state}</td></tr>`;
+  };
+  const log = G.lsGet(upAllKey(), []);
+  $("upAllPane").innerHTML = (rows.length ? `<table class="kv">${rows.map(rowHtml).join("")}</table>` : `<p class="hint">找不到这个钱包的游戏。先在「游戏页」填网址，或从「选择游戏」查询。</p>`) +
+    gate +
+    (todo.length ? `<p class="hint">会依序升级 ${todo.length} 款，每款一笔交易（链上没有新版合约时先部署，同一份合约只部署一次）。</p>
+      <button id="upAllBtn" ${blocked ? "disabled" : ""}>全部升级（${todo.length} 款）</button>` : rows.length ? `<div class="banner ok">全部都是最新版。</div>` : "") +
+    (log.length ? `<h3 class="sub" style="margin:18px 0 6px">上次的纪录</h3><ul class="hint" id="upAllLog" style="padding-left:20px">${log.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : "");
+  $("upAllGoSite")?.addEventListener("click", () => showSite());
+  $("upAllBtn")?.addEventListener("click", upgradeAll);
+}
+
+async function upgradeAll() {
+  if (st.busy) return toast("上一个操作还在处理中，请稍候。", true);
+  const todo = (st.upAll || []).filter((r) => r.mine && r.behind);
+  if ($("upAllAck") && !$("upAllAck").checked) return toast("请先勾选「我知道游戏页可能不兼容」，或先更新游戏页。", true);
+  const notes = todo.map((r) => `${r.game.name}：${r.installed.label} → v${r.latest}`).join("\n");
+  if (!confirm(`依序升级这 ${todo.length} 款游戏？每款都要在钱包确认。\n\n${notes}`)) return;
+  st.busy = true; document.body.style.cursor = "progress";
+  const log = [];
+  const say = (m) => { log.push(m); G.lsSet(upAllKey(), log); const ul = $("upAllLog"); if (ul) ul.insertAdjacentHTML("beforeend", `<li>${esc(m)}</li>`); toast(m); };
+  if (!$("upAllLog")) $("upAllPane").insertAdjacentHTML("beforeend", `<h3 class="sub" style="margin:18px 0 6px">进度</h3><ul class="hint" id="upAllLog" style="padding-left:20px"></ul>`);
+  else $("upAllLog").innerHTML = "";
+  const targets = {}; // impl name → address (deployed once)
+  try {
+    for (const r of todo) {
+      const label = `${r.game.name} ${short(r.router)}`;
+      targets[r.game.impl] ||= await latestImplAddress(r.game, true);
+      // Read again right before sending: a previous run (or another tab) may have done it already.
+      const now = await G.describeImpl(st.w.provider, await new ethers.Contract(r.router, G.ROUTER_ABI, st.w.provider).implementation());
+      if (now.version && G.cmpSemver(now.version, r.latest) >= 0) { say(`${label}：已是 v${now.version}，略过`); continue; }
+      await G.sendAndWait(st.w.provider, () => new ethers.Contract(r.router, G.ROUTER_ABI, st.w.signer).upgradeTo(targets[r.game.impl]),
+        () => toast(`${label}：已送出，等待确认…`));
+      say(`${label}：${r.installed.label} → v${r.latest} 完成`);
+      const follow = r.changes.flatMap((c) => c.changes).filter((c) => /补登/.test(c));
+      if (follow.length) say(`${label}：升级后请到该游戏的「代币与资金」分页按「补登」`);
+    }
+    say("全部完成");
+  } catch (e) { say("中断：" + G.errMsg(e) + "（重新整理或再按一次会从没完成的继续）"); }
+  finally { st.busy = false; document.body.style.cursor = ""; }
+  renderUpAll();
 }
 
 $("connectBtn").onclick = connect;

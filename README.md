@@ -67,7 +67,8 @@ admin-ui/              运营端网页（纯静态，不需要后端）
   admin.html             管理后台：限额、赔率、资金、黑白名单、版本升级、数据
   game-v2-bytecode.js    部署页使用的合约 bytecode 与版本纪录（由 admin-ui/tools/build-bytecode.sh 产生）
   i18n-dict.js           网页的繁体中文与英文（由 admin-ui/tools/build-i18n.sh 产生）
-game-ui/               游戏页面（Vue 3 + Vite），可一键部署到 Vercel、Cloudflare，见 game-ui/README.md
+game-ui/               游戏页面的原始码（Vue 3 + Vite），官方由它建置、签章后发布
+game-ui-shell/         营运方一键部署（Vercel、Cloudflare）的游戏页：建置时下载官方签章的发布包，见 game-ui-shell/README.md
 ```
 
 ### 合约
