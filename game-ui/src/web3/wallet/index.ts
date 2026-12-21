@@ -32,6 +32,66 @@ const chainChangeLog = '[game] chainChanged';
 /** 部分插件切网时不会发出事件，游戏页每两秒静默复核一次当前链。 */
 const chainCheckIntervalMs = 2_000;
 
+// ==== workaround 开始（不是游戏团队上游的程式：公开版打包时加的，上游修好后整段移除）====
+// 上游 handleChainChanged 在还没记录过这个钱包的链（previousChainId 为 undefined）时收到 chainChanged，
+// 也当成切链而重整；有些钱包在注册监听时就送一次 chainChanged，游戏页就会不停重整。
+// 这里做两件事：第一次得知钱包的链只记录（见 handleChainChanged 里的 workaround），
+// 以及自动重整 10 秒内最多一次，超过就显示提示，由玩家手动重新整理。
+// 这一段与下面标「workaround」的三处是同一个修正（chain-changed-first-seen），要拿掉时一起拿掉。
+const autoReloadKey = 'game_auto_reload_at';
+const autoReloadGuardMs = 10_000;
+/** 三语文案只给这个提示用，放在这一段里（不进 i18n json），整段移除时不留下多余的 key。 */
+const reloadNoticeTexts: Record<string, { message: string; button: string }> = {
+  'zh-cn': { message: '钱包网络或账号已变更，请刷新页面。', button: '刷新' },
+  'zh-tw': { message: '錢包網路或帳號已變更，請重新整理頁面。', button: '重新整理' },
+  'en-us': { message: 'Your wallet network or account changed. Please reload the page.', button: 'Reload' },
+};
+
+/** 自动重整：10 秒内已经自动重整过就不再重整，改显示提示，避免钱包反复送事件时卡在重整循环。 */
+function reloadOnce(reason: 'chain' | 'account') {
+  const now = Date.now();
+  let last = 0;
+  try {
+    last = Number(window.sessionStorage.getItem(autoReloadKey)) || 0;
+  } catch {
+    // 无法使用 sessionStorage 时照常重整（与上游行为相同）。
+  }
+  const since = now - last;
+  if (since >= 0 && since < autoReloadGuardMs) {
+    console.log(chainChangeLog, 'reload_suppressed', { reason, sinceLastReloadMs: since });
+    showReloadNotice();
+    return;
+  }
+  try {
+    window.sessionStorage.setItem(autoReloadKey, String(now));
+  } catch {
+    // 同上
+  }
+  window.location.reload();
+}
+
+/** 页面顶端的常驻提示与「刷新」按钮（玩家自己按的重整不受 10 秒限制）。 */
+function showReloadNotice() {
+  if (typeof document === 'undefined' || document.getElementById('game-reload-notice')) return;
+  const box = document.createElement('div');
+  box.id = 'game-reload-notice';
+  box.setAttribute('role', 'alert');
+  box.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top, 0px) + 72px);left:50%;transform:translateX(-50%);z-index:2147483647;'
+    + 'display:flex;gap:12px;align-items:center;max-width:calc(100% - 24px);padding:10px 16px;border-radius:9999px;'
+    + 'background:#111827;color:#f5e6bc;font-size:14px;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.4)';
+  const texts = reloadNoticeTexts[String(i18n.global.locale.value)] || reloadNoticeTexts['zh-cn']!;
+  const text = document.createElement('span');
+  text.textContent = texts.message;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = texts.button;
+  button.style.cssText = 'flex:none;padding:4px 12px;border:0;border-radius:9999px;background:#f5e6bc;color:#111827;font-weight:700;cursor:pointer';
+  button.onclick = () => window.location.reload();
+  box.append(text, button);
+  document.body.appendChild(box);
+}
+// ==== workaround 结束 ====
+
 if (typeof window !== 'undefined') {
   window.addEventListener('eip6963:announceProvider', ((event: CustomEvent<WalletAnnouncement>) => {
     const detail = event.detail;
@@ -53,7 +113,8 @@ function handleAccountChanged(address: string | null) {
   useWeb3WalletStore().set_item('walletAddress', address?.toLowerCase() || null);
   useWeb3WalletStore().set_item('paying', false);
   useUserStore().set_item('userInfo', null);
-  if (previous && previous.toLowerCase() !== address?.toLowerCase()) window.location.reload();
+  // workaround（上游修好后移除）：经 reloadOnce 限制 10 秒内最多自动重整一次；原本是 window.location.reload()。
+  if (previous && previous.toLowerCase() !== address?.toLowerCase()) reloadOnce('account');
 }
 
 /** 把钱包事件和 RPC 返回的链 ID 统一为可比较的数字。 */
@@ -86,6 +147,12 @@ function handleChainChanged(
     return;
   }
 
+  // workaround（上游修好后移除）：第一次得知这个钱包的链只记录，不当成切链。
+  if (previousChainId === undefined) {
+    providerChainIds.set(provider, chainId);
+    console.log(chainChangeLog, 'ignored', { reason: 'first_seen', ...eventDetails });
+    return;
+  }
   providerChainIds.set(provider, chainId);
   if (!isGameChainWatchActive || chainId === appSwitchTarget) {
     const reason = isGameChainWatchActive ? 'app_switch' : 'outside_game';
@@ -97,7 +164,8 @@ function handleChainChanged(
     return;
   }
   console.log(chainChangeLog, 'reload_requested', eventDetails);
-  window.location.reload();
+  // workaround（上游修好后移除）：原本是 window.location.reload()。
+  reloadOnce('chain');
 }
 
 const runtime = createWallet({
