@@ -105,6 +105,11 @@
         <div class="row" style="margin-top:8px"><button class="ghost" id="copyGameConfig">拷贝 GAME_CONFIG</button></div>
         <p class="hint" style="margin:12px 0 8px">还没有游戏页？按下面的按钮会先拷贝 <code>GAME_CONFIG</code>，再打开部署画面；登录后在 <code>GAME_CONFIG</code> 栏位贴上即可（Cloudflare 的栏位在 Secret）。</p>
         <div class="row"><button class="ghost" id="deployVercel">部署到 Vercel</button><button class="ghost" id="deployCloudflare">部署到 Cloudflare</button></div>
+        <ul class="hint" style="margin:8px 0 0;padding-left:18px">
+          <li>部署好之后，到管理后台的<a href="admin.html?view=site">游戏页</a>填入网站网址与 Deploy Hook。网址要用正式网域（Vercel：项目 → Domains 列的第一个；Cloudflare：Worker 的 workers.dev 网址或你的网域）。Vercel 每次部署各有一个网址，那种网址可能受部署保护（Deployment Protection），外人打开会被挡（401），管理后台也读不到。</li>
+          <li>默认跟着官方最新稳定版：之后每次重新部署（包括改 <code>GAME_CONFIG</code> 后的 Redeploy、管理后台的「更新游戏页」）都会顺便更新到最新稳定版。要固定版本，在平台加变量 <code>GAME_UI_VERSION</code>（例如 1.0.1；Vercel 是环境变量，Cloudflare 是建置变量）。</li>
+          <li>Vercel 的免费方案（Hobby）只限个人、非商业用途，营运游戏请用 Pro 方案或 Cloudflare。</li>
+        </ul>
         <h3 class="sub">其他静态主机</h3>
         <p class="hint" style="margin:0 0 8px">存成 <code>config.json</code>，放在网站根目录，也就是 <code>v2/</code> 所在的那一层。</p>
         <textarea id="configOut" readonly></textarea>
@@ -491,13 +496,18 @@ $("copyEnv").onclick = () => copy("envOut");
 // One-click deploy of the thin shell (game-ui-shell, SPEC D22 §7.4.2): each build downloads the signed
 // game-ui release, so the operator's copy follows our updates (the game-ui/ sources would not). Copy first: the new tab takes focus and the clipboard
 // API refuses an unfocused page.
+// Both buttons copy only game-ui-shell/ (Vercel: repository-url may name a subdirectory, per its Deploy
+// Button docs). Vercel's project and repository name get a random suffix: game-hall.vercel.app and the
+// like are taken, and a taken name makes Vercel ask for another one.
 const GAME_UI_REPO = "https://github.com/gamehaller/game";
+const SHELL_DIR = GAME_UI_REPO + "/tree/main/game-ui-shell";
+const siteName = "game-hall-" + Math.random().toString(36).slice(2, 8);
 const DEPLOY_URL = {
   deployVercel: "https://vercel.com/new/clone?" + new URLSearchParams({
-    "repository-url": GAME_UI_REPO, "root-directory": "game-ui-shell", "project-name": "game-hall",
+    "repository-url": SHELL_DIR, "project-name": siteName, "repository-name": siteName,
     env: "GAME_CONFIG", envDescription: "游戏页设定产生的一行 config.json", envLink: location.protocol === "https:" ? new URL("config.html", location.href).href : "https://gamehaller.github.io/game/config.html",
   }),
-  deployCloudflare: "https://deploy.workers.cloudflare.com/?url=" + GAME_UI_REPO + "/tree/main/game-ui-shell",
+  deployCloudflare: "https://deploy.workers.cloudflare.com/?url=" + SHELL_DIR,
 };
 for (const id of Object.keys(DEPLOY_URL)) $(id).onclick = () => { copy("gameConfigOut"); window.open(DEPLOY_URL[id], "_blank", "noopener"); };
 

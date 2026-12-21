@@ -1419,7 +1419,7 @@ async function loadSite() {
     G.gameUiChannel().catch(() => ({ stable: null, manifest: null })),
   ]);
   s.channel = channel;
-  if (site?.error) { s.version = null; s.config = null; s.error = site.error instanceof TypeError ? "读不到这个网站（网址错误，或网站不允许跨网域读取）" : G.errMsg(site.error); }
+  if (site?.error) { s.version = null; s.config = null; s.error = site.error instanceof TypeError ? "读不到这个网站（网址错误、网站不允许跨网域读取，或这是受 Vercel 部署保护的部署网址：请改用项目 → Domains 的正式网域）" : G.errMsg(site.error); }
   else if (site) { s.version = site.version; s.config = site.config; }
   renderSite();
   if (!$("upAllCard").classList.contains("hidden")) renderUpAll();
@@ -1438,7 +1438,7 @@ function renderSite(busyText) {
   let body = `<div class="row"><input type="text" class="mono grow" id="siteInput" placeholder="游戏网站网址 https://…" value="${esc(s.base || "")}" />
       <button class="ghost" id="siteLoadBtn">读取</button></div>`;
   if (busyText) body += `<p class="hint">${esc(busyText)}</p>`;
-  else if (!s.base) body += `<p class="hint">输入游戏页的网址（一键部署后平台给的网址或你的网域），读取它的版本。</p>`;
+  else if (!s.base) body += `<p class="hint">输入游戏页的正式网址（Vercel：项目 → Domains 列的第一个；Cloudflare：workers.dev 网址；或你的网域），读取它的版本。Vercel 每次部署各自的网址可能受部署保护，会读不到。</p>`;
   else if (s.error) body += `<div class="banner err">${esc(s.error)}</div>`;
   else {
     const latest = stable?.version;

@@ -11,8 +11,10 @@ Updating the game pages needs no code change and no merge: **a rebuild is the up
 1. Deploy the contracts with the operator pages ([deploy page](https://gamehaller.github.io/game/deploy.html)), then copy the one-line `GAME_CONFIG` from [game page settings](https://gamehaller.github.io/game/config.html).
 2. Press either button and enter `GAME_CONFIG` while deploying:
 
-   [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fgamehaller%2Fgame&root-directory=game-ui-shell&project-name=game-hall&env=GAME_CONFIG&envDescription=The%20one-line%20config.json%20from%20the%20operator%20pages%20%28Game%20page%20settings%29&envLink=https%3A%2F%2Fgamehaller.github.io%2Fgame%2Fconfig.html)
+   [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fgamehaller%2Fgame%2Ftree%2Fmain%2Fgame-ui-shell&project-name=my-game-hall&repository-name=my-game-hall&env=GAME_CONFIG&envDescription=The%20one-line%20config.json%20from%20the%20operator%20pages%20%28Game%20page%20settings%29&envLink=https%3A%2F%2Fgamehaller.github.io%2Fgame%2Fconfig.html)
    [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/gamehaller/game/tree/main/game-ui-shell)
+
+   Both buttons copy only this directory into your Git account. Rename the project as you like (Vercel asks for another name when one is taken).
 
    - **Vercel**: enter the environment variable `GAME_CONFIG`. To change it later: Settings → Environment Variables, then Redeploy.
      Vercel's free plan (Hobby) is for personal, non-commercial use only; commercial use needs the Pro plan.
@@ -21,6 +23,8 @@ Updating the game pages needs no code change and no merge: **a rebuild is the up
    - Vercel: project → Settings → Git → Deploy Hooks, any name, branch `main` → Create, copy the URL.
    - Cloudflare: Workers & Pages → your Worker → Settings → Builds → Deploy Hooks, pick the branch → Create, copy the URL.
 4. Open [Game pages](https://gamehaller.github.io/game/admin.html?view=site) in the operator pages and enter the site URL and the Deploy Hook URL.
+   Use the site's **production domain**: on Vercel the first one under the project's Domains (`<project name>.vercel.app` or your own domain); on Cloudflare the Worker's `workers.dev` URL or your own domain.
+   Every Vercel deployment also has its own URL; those may sit behind Deployment Protection, so visitors get blocked (401) and the operator pages cannot read them.
    The hook URL stays in your browser. Whoever has it can only make the site rebuild (still an officially signed version); if it leaks, delete it on the platform and create a new one.
 
 ## Updating
@@ -33,7 +37,7 @@ Without a Deploy Hook you can rebuild on the platform yourself (Vercel: Deployme
 ## Pinning a version and rolling back
 
 - **Pin**: add `GAME_UI_VERSION=X.Y.Z` to the platform's environment variables (build variables on Cloudflare) and rebuild. Set it back to `stable` (or remove it) to follow the latest stable release.
-- **Following stable (the default)**: changing settings on Vercel rebuilds, which also updates to the latest stable release; pin a version if you do not want that.
+- **Following stable (the default)**: every rebuild (a Redeploy after changing settings on Vercel, Retry build on Cloudflare, Update game pages in the operator pages) also updates to the latest stable release; pin a version if you do not want that.
 - **Roll back**: the platform's own rollback is fastest, no rebuild needed. Vercel: Deployments → the previous deployment → Instant Rollback (the free plan can only go back one step); Cloudflare: Worker → Deployments → Rollback.
 - A release revoked by us is not built; if you pinned one, change the version (or set `GAME_UI_ALLOW_REVOKED=1` to build it anyway for now, not recommended).
 

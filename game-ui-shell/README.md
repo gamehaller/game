@@ -11,8 +11,10 @@
 1. 先用运营端网页部署合约（[部署页](https://gamehaller.github.io/game/deploy.html)），再到[游戏页设定](https://gamehaller.github.io/game/config.html)复制一行 `GAME_CONFIG`。
 2. 按下面任一个按钮，部署时填入 `GAME_CONFIG`：
 
-   [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fgamehaller%2Fgame&root-directory=game-ui-shell&project-name=game-hall&env=GAME_CONFIG&envDescription=%E6%B8%B8%E6%88%8F%E9%A1%B5%E8%AE%BE%E5%AE%9A%E4%BA%A7%E7%94%9F%E7%9A%84%E4%B8%80%E8%A1%8C%20config.json&envLink=https%3A%2F%2Fgamehaller.github.io%2Fgame%2Fconfig.html)
+   [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fgamehaller%2Fgame%2Ftree%2Fmain%2Fgame-ui-shell&project-name=my-game-hall&repository-name=my-game-hall&env=GAME_CONFIG&envDescription=%E6%B8%B8%E6%88%8F%E9%A1%B5%E8%AE%BE%E5%AE%9A%E4%BA%A7%E7%94%9F%E7%9A%84%E4%B8%80%E8%A1%8C%20config.json&envLink=https%3A%2F%2Fgamehaller.github.io%2Fgame%2Fconfig.html)
    [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/gamehaller/game/tree/main/game-ui-shell)
+
+   两个按钮都只把这个目录复制到你的 Git 帐号。项目名称可以改成你自己的（Vercel 的名称已被用掉时会要你换一个）。
 
    - **Vercel**：部署时填环境变量 `GAME_CONFIG`。之后改设定：Settings → Environment Variables 改 `GAME_CONFIG`，再 Redeploy。
      Vercel 的免费方案（Hobby）只限个人、非商业用途，商业使用需要 Pro 方案。
@@ -21,6 +23,8 @@
    - Vercel：项目 → Settings → Git → Deploy Hooks，名称随意，分支选 `main` → Create，复制网址。
    - Cloudflare：Workers & Pages → 你的 Worker → Settings → Builds → Deploy Hooks，选分支 → Create，复制网址。
 4. 打开运营后台的[游戏页](https://gamehaller.github.io/game/admin.html?view=site)，填入游戏网站网址与 Deploy Hook 网址。
+   网址要用**正式网域**：Vercel 是项目 → Domains 列的第一个（`<项目名称>.vercel.app` 或你的网域）；Cloudflare 是 Worker 的 `workers.dev` 网址或你的网域。
+   Vercel 每次部署另有一个专属网址，那种网址可能受部署保护（Deployment Protection），外人打开会被挡（401），运营后台也读不到。
    Deploy Hook 网址只存在你的浏览器；拿到它的人只能让网站重新建置（建出来的仍是官方签章的版本），外流时到平台删掉再建一个。
 
 ## 日常更新
@@ -33,7 +37,7 @@
 ## 锁定版本与回滚
 
 - **锁定**：在平台的环境变量（Cloudflare 是建置变量）加 `GAME_UI_VERSION=X.Y.Z`，再重新建置。改回 `stable`（或删掉）就跟着最新稳定版。
-- **默认跟着稳定版**：在 Vercel 改设定会重新建置，也会顺便更新到最新稳定版；不想这样就锁定版本。
+- **默认跟着稳定版**：每次重新建置（Vercel 改设定后的 Redeploy、Cloudflare 的 Retry build、运营后台的「更新游戏页」）都会顺便更新到最新稳定版；不想这样就锁定版本。
 - **回滚**：平台自己的回滚最快，不必重新建置。Vercel：Deployments → 上一个部署 → Instant Rollback（免费方案只能退一步）；Cloudflare：Worker → Deployments → Rollback。
 - 官方撤回的版本不会被建置；锁定在被撤回的版本时请改版本号（或设 `GAME_UI_ALLOW_REVOKED=1` 暂时照建，不建议）。
 

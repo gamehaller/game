@@ -847,9 +847,11 @@
   // Deploy Hook platforms (SPEC §7.4.4). Vercel's endpoint allows cross-origin requests and its reply
   // can be read; Cloudflare's does not, so it is sent as a simple no-cors POST and the result is only
   // seen through /version.json.
+  // Deploy Hook URLs as the platforms hand them out, optionally with a query (Vercel's ?buildCache=false);
+  // nothing else: the page POSTs to whatever passes here.
   const HOOKS = [
-    { key: "vercel", name: "Vercel", re: /^https:\/\/api\.vercel\.com\/v1\/integrations\/deploy\/[A-Za-z0-9_]+\/[A-Za-z0-9_-]+\/?$/ },
-    { key: "cloudflare", name: "Cloudflare", re: /^https:\/\/api\.cloudflare\.com\/client\/v4\/workers\/builds\/deploy_hooks\/[A-Za-z0-9_-]+\/?$/ },
+    { key: "vercel", name: "Vercel", re: /^https:\/\/api\.vercel\.com\/v1\/integrations\/deploy\/[A-Za-z0-9_]+\/[A-Za-z0-9_-]+\/?(\?[A-Za-z0-9_.~%=&-]*)?$/ },
+    { key: "cloudflare", name: "Cloudflare", re: /^https:\/\/api\.cloudflare\.com\/client\/v4\/workers\/builds\/deploy_hooks\/[A-Za-z0-9_-]+\/?(\?[A-Za-z0-9_.~%=&-]*)?$/ },
   ];
   const hookPlatform = (url) => HOOKS.find((h) => h.re.test(String(url || "").trim())) || null;
   async function triggerHook(url) {
