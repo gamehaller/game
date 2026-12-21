@@ -10,10 +10,13 @@ import {NineAndHalfV2Impl} from "./nine-and-half/NineAndHalfV2Impl.sol";
 import {GuessCoinV2Impl} from "./guess-coin/GuessCoinV2Impl.sol";
 import {IGuessCoinV1} from "./guess-coin/IGuessCoinV1.sol";
 import {LuckyNumberV2Impl} from "./lucky-number/LuckyNumberV2Impl.sol";
+import {LuckyNumberV2Ext} from "./lucky-number/LuckyNumberV2Ext.sol";
 import {SicBoV2Impl} from "./sic-bo/SicBoV2Impl.sol";
+import {SicBoV2Ext} from "./sic-bo/SicBoV2Ext.sol";
 import {BlackjackV2Impl} from "./blackjack/BlackjackV2Impl.sol";
 import {PaiGowV2Impl} from "./pai-gow/PaiGowV2Impl.sol";
 import {FruitMachineV2Impl} from "./fruit-machine/FruitMachineV2Impl.sol";
+import {FruitMachineV2Ext} from "./fruit-machine/FruitMachineV2Ext.sol";
 import {ZhaJinHuaV2Impl} from "./zha-jin-hua/ZhaJinHuaV2Impl.sol";
 import {NiuniuV2Impl} from "./niuniu/NiuniuV2Impl.sol";
 
@@ -33,11 +36,11 @@ contract GameFactoryTest is Test {
         impls[uint256(GameFactory.GameKind.ScissorStonePaper)] = address(new ScissorStonePaperV2Impl());
         impls[uint256(GameFactory.GameKind.NineAndHalf)] = address(new NineAndHalfV2Impl());
         impls[uint256(GameFactory.GameKind.GuessCoin)] = address(new GuessCoinV2Impl());
-        impls[uint256(GameFactory.GameKind.LuckyNumber)] = address(new LuckyNumberV2Impl());
-        impls[uint256(GameFactory.GameKind.SicBo)] = address(new SicBoV2Impl());
+        impls[uint256(GameFactory.GameKind.LuckyNumber)] = address(new LuckyNumberV2Impl(address(new LuckyNumberV2Ext())));
+        impls[uint256(GameFactory.GameKind.SicBo)] = address(new SicBoV2Impl(address(new SicBoV2Ext())));
         impls[uint256(GameFactory.GameKind.Blackjack)] = address(new BlackjackV2Impl());
         impls[uint256(GameFactory.GameKind.PaiGow)] = address(new PaiGowV2Impl());
-        impls[uint256(GameFactory.GameKind.FruitMachine)] = address(new FruitMachineV2Impl());
+        impls[uint256(GameFactory.GameKind.FruitMachine)] = address(new FruitMachineV2Impl(address(new FruitMachineV2Ext())));
         impls[uint256(GameFactory.GameKind.ZhaJinHua)] = address(new ZhaJinHuaV2Impl());
         impls[uint256(GameFactory.GameKind.Niuniu)] = address(new NiuniuV2Impl());
         factory = new GameFactory();

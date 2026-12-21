@@ -82,9 +82,10 @@
       <label class="field">公开 RPC：游戏页的游戏钱包经由它送出开奖、领奖交易（浏览器要能跨网域调用）。
         <input type="text" class="mono" id="rpcInput" placeholder="https://…" />
         <div id="rpcPicks" class="hint rpcpicks"></div>
+        <div id="chainMetaInfo" class="hint"></div>
         <div id="rpcCheck" class="hint"></div>
       </label>
-      <div class="hint" style="margin:12px 0 6px">游戏页显示用（选填，不影响合约）：页面不认识这条链时，没填会显示成 ETH。</div>
+      <div class="hint" style="margin:12px 0 6px">游戏页显示用（不影响合约）：依所选的链自动带入，可以修改；页面不认识这条链时，空白会显示成 ETH。</div>
       <div class="row">
         <label class="field grow">链名称<input type="text" id="chainNameInput" placeholder="例如 My Chain" /></label>
         <label class="field grow">原生币符号<input type="text" id="nativeSymbolInput" placeholder="例如 ETH" /></label>
@@ -176,12 +177,10 @@ async function start() {
   const chain = G.CHAINS[st.w.chainId];
   $("netPill").textContent = chain ? chain.name : "chain " + st.w.chainId; $("netPill").classList.remove("hidden");
   $("needWallet").classList.add("hidden"); $("main").classList.remove("hidden");
+  // Block 0 of the wallet's chain (read-only: of the RPC typed above): the public RPC must have the same.
+  st.genesis = await G.genesisOf(st.w.provider);
   G.rpcPicks($("rpcPicks"), st.w.chainId, $("rpcInput"));
-  st.rpcRun = G.watchRpc($("rpcInput"), st.w.chainId, $("rpcCheck"));
-  {
-    const c = G.CHAINS[st.w.chainId];
-    if (c) { $("chainNameInput").placeholder = c.name; $("nativeSymbolInput").placeholder = c.symbol; if (c.explorer) $("explorerInput").placeholder = c.explorer; }
-  }
+  st.rpcRun = G.watchRpc($("rpcInput"), st.w.chainId, $("rpcCheck"), st.genesis);
 
   // Start from this site's config.json (when the game webserver serves these pages), else the
   // last config this browser produced for the chain.
@@ -194,8 +193,16 @@ async function start() {
   else {
     const saved = G.lsGet(savedKey(), null);
     if (saved) setBase(saved, "上次在这个浏览器产生的设定");
-    else { $("baseInfo").textContent = "没有找到现有设定：会从这个钱包部署过的游戏里，每款选最新的一个。"; $("rpcInput").value = G.lsGet(`gameops_rpc:${st.w.chainId}`, "") || chain?.rpc || st.w.rpc || ""; }
+    else { $("baseInfo").textContent = "没有找到现有设定：会从这个钱包部署过的游戏里，每款选最新的一个。"; $("rpcInput").value = G.lsGet(`gameops_rpc:${st.w.chainId}`, "") || st.w.rpc || ""; }
   }
+  // Fields the starting config left empty: the chain's values (the page's chain list, else
+  // Chainlist checked against the wallet's chain), in the background; output() follows.
+  G.fillChainFields(st.w.chainId, st.w.provider, { rpc: $("rpcInput"), name: $("chainNameInput"), symbol: $("nativeSymbolInput"), explorer: $("explorerInput") }, $("chainMetaInfo"))
+    .then(() => {
+      st.rpcRun();
+      if ($("chainNameInput").value.trim()) $("netPill").textContent = $("chainNameInput").value.trim();
+      refresh(); // the native token's symbol may have come with it
+    }, (e) => console.warn("fillChainFields", e));
   for (const k of G.lsGet(skipKey(), [])) if (!st.pick[k]) st.pick[k] = "";
   for (const a of G.lsGet(tokenOffKey(), [])) st.tokenOff.add(a);
   for (const r of G.lsGet(`gameops_routers:${st.w.chainId}`, [])) {
@@ -383,7 +390,7 @@ function output() {
       $("outErr").classList.add("hidden"); $("outBox").classList.add("hidden");
       return;
     }
-    const bad = G.rpcProblem(res, st.w.chainId);
+    const bad = G.rpcProblem(res, st.w.chainId, st.genesis);
     if (bad) errs.push(bad);
   }
   $("outErr").innerHTML = errs.map(esc).join("<br>");
@@ -423,7 +430,7 @@ $("tokens").onchange = (e) => {
   if (x.checked) st.tokenOff.delete(k); else st.tokenOff.add(k);
   output();
 };
-$("rpcInput").oninput = output;
+$("rpcInput").oninput = () => { $("chainMetaInfo").textContent = ""; $("chainMetaInfo").className = "hint"; output(); };
 for (const id of ["chainNameInput", "nativeSymbolInput", "explorerInput"]) $(id).oninput = output;
 
 $("routerAddBtn").onclick = async () => {

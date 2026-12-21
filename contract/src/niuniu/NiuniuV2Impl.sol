@@ -8,6 +8,7 @@ import {IGameVersion} from "../IGameVersion.sol";
 import {NiuniuStorageV2, NiuniuStorageV2Lib, NnRound, NnStatus, NnOutcome} from "./NiuniuStorageV2.sol";
 import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
 import {TokenList, TokenListV2} from "../TokenListV2.sol";
+import {HouseRake, HouseRakeLib, HouseRakeV2} from "../HouseRakeV2.sol";
 
 // Daemon-less niuniu (斗牛) against the house (contract/src/SPEC.md §4B), deployed behind a
 // GameRouterV2. Rules of the prototype: one fresh 52-card deck per round, five cards
@@ -24,7 +25,7 @@ import {TokenList, TokenListV2} from "../TokenListV2.sol";
 // expires the round settles as a Forfeit of the deposit: anything lighter would let a
 // player who sees a big loss coming leave the round unsettled.
 // Fairness assumes the block producer does not play (it can grind block hashes, SPEC §2.3).
-contract NiuniuV2Impl is IGameVersion, PlayerAccessV2, TokenListV2 {
+contract NiuniuV2Impl is IGameVersion, PlayerAccessV2, TokenListV2, HouseRakeV2 {
     using SafeERC20 for IERC20;
 
     // version()'s game id. Kept here rather than in IGameVersion's GameIds so adding this
@@ -33,7 +34,7 @@ contract NiuniuV2Impl is IGameVersion, PlayerAccessV2, TokenListV2 {
 
     // This impl's release (SPEC §5.3).
     uint16 internal constant VERSION_MAJOR = 1;
-    uint16 internal constant VERSION_MINOR = 2;
+    uint16 internal constant VERSION_MINOR = 3;
     uint16 internal constant VERSION_PATCH = 0;
 
     // Bull-bull's multiplier, the most a hand can win or lose in base bets.
@@ -166,7 +167,11 @@ contract NiuniuV2Impl is IGameVersion, PlayerAccessV2, TokenListV2 {
         return NiuniuStorageV2Lib.get().tokenList;
     }
 
-    function _checkOwner() internal view override onlyOwner {}
+    function _rakeStorage() internal view override returns (HouseRake storage) {
+        return NiuniuStorageV2Lib.get().rake;
+    }
+
+    function _checkOwner() internal view override(PlayerAccessV2, HouseRakeV2) onlyOwner {}
 
     function _proxy() internal pure returns (GameProxyStorage storage s) {
         bytes32 slot = GAME_PROXY_STORAGE_SLOT;
@@ -220,6 +225,7 @@ contract NiuniuV2Impl is IGameVersion, PlayerAccessV2, TokenListV2 {
         r.status = NnStatus.Active;
         r.pendingBlock = uint64(block.number);
         s.activeRound[msg.sender] = id;
+        HouseRakeLib.lock(s.rake, id, token);
 
         _pullStake(token, msg.sender, deposit);
         emit RoundCreated(id, msg.sender, token, amount, deposit);
@@ -296,9 +302,11 @@ contract NiuniuV2Impl is IGameVersion, PlayerAccessV2, TokenListV2 {
             r.bankerCards = b;
             r.dealt = true;
         }
-        uint256 payout = _payoutOf(outcome, r.amount, p, b);
         NiuniuStorageV2 storage s = NiuniuStorageV2Lib.get();
         address player = r.player;
+        // The house rake (SPEC D21) on the win above the deposit stays in houseBalance.
+        uint256 payout = _payoutOf(outcome, r.amount, p, b);
+        payout -= HouseRakeLib.take(s.rake, id, player, r.token, r.amount * MAX_MULTIPLIER, payout);
         r.status = NnStatus.Settled;
         r.outcome = outcome;
         r.payout = payout;
@@ -479,7 +487,9 @@ contract NiuniuV2Impl is IGameVersion, PlayerAccessV2, TokenListV2 {
             t.phase = Phase.Drawing;
         } else if (can) {
             t.phase = o == NnOutcome.Forfeit ? Phase.Expired : Phase.Settleable;
-            (t.outcome, t.payout) = (o, _payoutOf(o, r.amount, p, b));
+            uint256 gross = _payoutOf(o, r.amount, p, b);
+            uint256 rake = HouseRakeLib.cut(NiuniuStorageV2Lib.get().rake.idBps[id], r.amount * MAX_MULTIPLIER, gross);
+            (t.outcome, t.payout) = (o, gross - rake);
         }
         if (!dealt) return t;
         t.playerCards = new uint8[](HAND);

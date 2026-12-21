@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import {PlayerAccess} from "../PlayerAccessV2.sol";
 import {TokenList} from "../TokenListV2.sol";
+import {HouseRake} from "../HouseRakeV2.sol";
 
 // Pai gow (小牌九) has no V1, so its types are its own. Values line up with the other draw
 // games (Open = 1, Revealed = 2; Pending / Won / Lost = 0 / 1 / 2) so the frontend can share
@@ -112,8 +113,11 @@ struct PaiGowStorageV2 {
 
     // v1.2.0: on-chain token list (SPEC D19), two slots taken from __gap.
     TokenList tokenList;
+
+    // v1.3.0: house rake (SPEC D21), four slots taken from __gap.
+    HouseRake rake;
     // Reserve slots for future upgrades
-    uint256[36] __gap;
+    uint256[32] __gap;
 }
 
 library PaiGowStorageV2Lib {

@@ -6,6 +6,7 @@ pragma solidity ^0.8.20;
 import {Round, Bet, BET_TYPES} from "./SicBoStorage.sol";
 import {PlayerAccess} from "../PlayerAccessV2.sol";
 import {TokenList} from "../TokenListV2.sol";
+import {HouseRake} from "../HouseRakeV2.sol";
 
 // Own namespace: V2 is only deployed fresh (no V1 -> V2 upgrade), so it never reads V1 state.
 bytes32 constant SIC_BO_STORAGE_V2 = keccak256("game.sic-bo.storage.v2");
@@ -68,8 +69,11 @@ struct SicBoStorageV2 {
 
     // v1.2.0: on-chain token list (SPEC D19), two slots taken from __gap.
     TokenList tokenList;
+
+    // v1.4.0: house rake (SPEC D21), four slots taken from __gap.
+    HouseRake rake;
     // Reserve slots for future upgrades
-    uint256[30] __gap;
+    uint256[26] __gap;
 }
 
 library SicBoStorageV2Lib {

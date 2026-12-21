@@ -11,6 +11,7 @@ import {IGameVersion, GameIds} from "../IGameVersion.sol";
 import {INineAndHalfV1} from "./INineAndHalfV1.sol";
 import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
 import {TokenList, TokenListV2} from "../TokenListV2.sol";
+import {HouseRake, HouseRakeLib, HouseRakeV2} from "../HouseRakeV2.sol";
 
 // Daemon-less nine-and-a-half (九點半, see contract/src/SPEC.md §4), deployed behind a GameRouter.
 // Same ABI as V1 plus the house-liquidity functions. Every round is the creator against
@@ -26,15 +27,17 @@ import {TokenList, TokenListV2} from "../TokenListV2.sol";
 //   while the createBlock hash is readable; that reveal settles the round.
 // - The house always counts as revealed: a creator who does not reveal in time (deadline,
 //   or the createBlock hash expired) forfeits the whole deposit. Nothing is refunded.
-// Whatever the house is paid (including deposit - transfer on a loss) returns to houseBalance.
+// Whatever the house is paid (including deposit - transfer on a loss) returns to houseBalance,
+// and so does the house rake on a creator win (SPEC D21): a share of the net win (transfer),
+// at the rate locked in createRound.
 // Fairness assumes the block producer does not play (it can grind the block hash).
-contract NineAndHalfV2Impl is INineAndHalfV1, IGameVersion, PlayerAccessV2, TokenListV2 {
+contract NineAndHalfV2Impl is INineAndHalfV1, IGameVersion, PlayerAccessV2, TokenListV2, HouseRakeV2 {
     using SafeERC20 for IERC20;
 
     // This impl's release (SPEC §5.3). Bump it with every change and add the release to
     // admin-ui/tools/releases.json; tools/build-bytecode.sh refuses a mismatch.
     uint16 internal constant VERSION_MAJOR = 1;
-    uint16 internal constant VERSION_MINOR = 2;
+    uint16 internal constant VERSION_MINOR = 3;
     uint16 internal constant VERSION_PATCH = 0;
     using EnumerableSet for EnumerableSet.UintSet;
 
@@ -160,7 +163,11 @@ contract NineAndHalfV2Impl is INineAndHalfV1, IGameVersion, PlayerAccessV2, Toke
         return NineAndHalfStorageV2Lib.getV2().tokenList;
     }
 
-    function _checkOwner() internal view override onlyOwner {}
+    function _rakeStorage() internal view override returns (HouseRake storage) {
+        return NineAndHalfStorageV2Lib.getV2().rake;
+    }
+
+    function _checkOwner() internal view override(PlayerAccessV2, HouseRakeV2) onlyOwner {}
 
     function _getProxyStorage() internal pure returns (GameProxyStorage storage s) {
         bytes32 slot = GAME_PROXY_STORAGE_SLOT;
@@ -217,6 +224,7 @@ contract NineAndHalfV2Impl is INineAndHalfV1, IGameVersion, PlayerAccessV2, Toke
         r.status = RoundStatus.Ready;
         r.createBlock = uint64(block.number);
         r.revealDeadline = uint64(block.timestamp) + s.revealWindow;
+        HouseRakeLib.lock(s.rake, id, token);
         s.activeRounds.add(id);
         _addPlayer(id, r, msg.sender, commitment);
         // The house seat: no duplicate check, not indexed in playerActiveRounds.
@@ -422,7 +430,9 @@ contract NineAndHalfV2Impl is INineAndHalfV1, IGameVersion, PlayerAccessV2, Toke
     // forfeits the whole deposit (MAX_MULTIPLIER); otherwise the higher hand wins, equal
     // hands go to the house, and the loser pays amount * multiplier out of the deposit:
     // MAX_MULTIPLIER for a winning 9.5, 1x otherwise (9.5 against 9.5 included).
-    // The house share goes back to houseBalance; only the creator is paid out.
+    // The house share goes back to houseBalance; only the creator is paid out. A creator win
+    // is raked (SPEC D21): the creator gets deposit + transfer - rake (recorded as their
+    // payout, and emitted), the rake stays in houseBalance.
     function _settle(uint256 id, RoundV2 storage r) internal {
         NineAndHalfStorageV2 storage s = NineAndHalfStorageV2Lib.getV2();
         address creator = r.creator;
@@ -448,9 +458,11 @@ contract NineAndHalfV2Impl is INineAndHalfV1, IGameVersion, PlayerAccessV2, Toke
         loser.outcome = Outcome.Lost;
         loser.payout = deposit - transfer;
         r.winningChoice = Choice.Play;
+        uint256 rake = HouseRakeLib.take(s.rake, id, creator, r.token, deposit, a.payout);
+        a.payout -= rake;
         emit RoundSettled(id, r.winningChoice, winner.payout);
 
-        s.houseBalance[r.token] += h.payout;
+        s.houseBalance[r.token] += h.payout + rake;
         _payout(id, r.token, creator, a.payout);
     }
 

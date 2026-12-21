@@ -3,6 +3,92 @@ pragma solidity ^0.8.20;
 
 import {BetKind, RoundStatus, BetOutcome} from "./SicBoStorage.sol";
 
+// The types and events of ISicBoV1, which SicBoV2Common shares with the impl and its
+// extension (SPEC D20) without either having to implement every function.
+interface ISicBoV1Types {
+    struct BetSpec {
+        BetKind kind;
+        // The total for Sum (3..18); 0 for every other kind.
+        uint8 number;
+        uint256 amount;
+    }
+
+    struct RoundView {
+        uint256 id;
+        bytes32 seedHash;
+        bytes32 seed;
+        uint64 betDeadline;
+        uint64 revealTime;
+        uint64 revealDeadline;
+        // 0 until lock(); entropy is the hash of lockBlock, 0 until revealed.
+        uint64 lockBlock;
+        bytes32 entropy;
+        RoundStatus status;
+        // Faces 1..6 in roll order, all 0 until revealed.
+        uint8[3] dice;
+        uint256 betCount;
+        // Bets still to be claimed once final (winners, or every bet if Cancelled).
+        uint256 owedBets;
+    }
+
+    struct BetView {
+        uint256 id;
+        uint256 roundId;
+        address player;
+        address token;
+        uint256 amount;
+        // Paid on a win (amount * multiplier at bet time).
+        uint256 payout;
+        BetKind kind;
+        uint8 number;
+        bool claimed;
+        BetOutcome outcome;
+        // Won or Refunded and not claimed yet: claim() would pay claimAmount now
+        // (payout if Won; stake plus compensation if Refunded).
+        bool claimable;
+        uint256 claimAmount;
+    }
+
+    // Events
+    // seedHash is indexed so the operator can find the id of a round whose openRound
+    // receipt it lost (it only knows the seedHash it sent).
+    event RoundOpened(
+        uint256 indexed id, bytes32 indexed seedHash, uint64 betDeadline, uint64 revealTime, uint64 revealDeadline
+    );
+    event BetPlaced(
+        uint256 indexed betId,
+        uint256 indexed roundId,
+        address indexed player,
+        BetKind kind,
+        uint8 number,
+        address token,
+        uint256 amount,
+        uint256 payout
+    );
+    event RoundLocked(uint256 indexed id, uint256 blockNumber);
+    event RoundRevealed(uint256 indexed id, bytes32 seed, bytes32 entropy, uint8[3] dice);
+    event RoundCancelled(uint256 indexed id);
+    event BetClaimed(
+        uint256 indexed betId, uint256 indexed roundId, address indexed player, BetOutcome outcome, uint256 paid
+    );
+    event Payout(uint256 indexed betId, address indexed to, address indexed token, uint256 amount);
+    // The push transfer failed; the amount is held for withdraw().
+    event PayoutDeferred(uint256 indexed betId, address indexed to, address indexed token, uint256 amount);
+    event Withdrawn(address indexed account, address indexed token, uint256 amount);
+    event HouseFunded(address indexed from, address indexed token, uint256 amount);
+    event HouseWithdrawn(address indexed to, address indexed token, uint256 amount);
+    event OperatorUpdated(address indexed operator, bool enabled);
+    event TokenAllowed(address indexed token, bool allowed);
+    event BetLimitsUpdated(address indexed token, uint256 minBet, uint256 maxBet);
+    event MultiplierUpdated(BetKind kind, uint8 number, uint32 multiplierBps);
+    event RevealWindowUpdated(uint64 revealWindow);
+    event BetCutoffUpdated(uint64 betCutoff);
+    event RoundDurationUpdated(uint64 roundDuration);
+    // OpenZeppelin Pausable signatures (account not indexed, same as OZ)
+    event Paused(address account);
+    event Unpaused(address account);
+}
+
 // Sic bo against the house: three dice per round, rolled from a commit-reveal seed of the
 // operator mixed with a block hash nobody knows until betting has closed. The round
 // lifecycle, trust model and payout flow are those of GuessCoinV1; see
@@ -57,50 +143,7 @@ import {BetKind, RoundStatus, BetOutcome} from "./SicBoStorage.sol";
 // Stake token address(0) means the native coin: send the batch total as msg.value. For ERC20
 // approve the router first and send no value. A claim pays out at once; if the transfer
 // fails (frozen recipient, contract refusing native coin) the amount is parked for withdraw(token).
-interface ISicBoV1 {
-    struct BetSpec {
-        BetKind kind;
-        // The total for Sum (3..18); 0 for every other kind.
-        uint8 number;
-        uint256 amount;
-    }
-
-    struct RoundView {
-        uint256 id;
-        bytes32 seedHash;
-        bytes32 seed;
-        uint64 betDeadline;
-        uint64 revealTime;
-        uint64 revealDeadline;
-        // 0 until lock(); entropy is the hash of lockBlock, 0 until revealed.
-        uint64 lockBlock;
-        bytes32 entropy;
-        RoundStatus status;
-        // Faces 1..6 in roll order, all 0 until revealed.
-        uint8[3] dice;
-        uint256 betCount;
-        // Bets still to be claimed once final (winners, or every bet if Cancelled).
-        uint256 owedBets;
-    }
-
-    struct BetView {
-        uint256 id;
-        uint256 roundId;
-        address player;
-        address token;
-        uint256 amount;
-        // Paid on a win (amount * multiplier at bet time).
-        uint256 payout;
-        BetKind kind;
-        uint8 number;
-        bool claimed;
-        BetOutcome outcome;
-        // Won or Refunded and not claimed yet: claim() would pay claimAmount now
-        // (payout if Won; stake plus compensation if Refunded).
-        bool claimable;
-        uint256 claimAmount;
-    }
-
+interface ISicBoV1 is ISicBoV1Types {
     // Initialization
     function initialize() external;
 
@@ -176,43 +219,4 @@ interface ISicBoV1 {
     function pause() external;
     function unpause() external;
     function isPaused() external view returns (bool);
-
-    // Events
-    // seedHash is indexed so the operator can find the id of a round whose openRound
-    // receipt it lost (it only knows the seedHash it sent).
-    event RoundOpened(
-        uint256 indexed id, bytes32 indexed seedHash, uint64 betDeadline, uint64 revealTime, uint64 revealDeadline
-    );
-    event BetPlaced(
-        uint256 indexed betId,
-        uint256 indexed roundId,
-        address indexed player,
-        BetKind kind,
-        uint8 number,
-        address token,
-        uint256 amount,
-        uint256 payout
-    );
-    event RoundLocked(uint256 indexed id, uint256 blockNumber);
-    event RoundRevealed(uint256 indexed id, bytes32 seed, bytes32 entropy, uint8[3] dice);
-    event RoundCancelled(uint256 indexed id);
-    event BetClaimed(
-        uint256 indexed betId, uint256 indexed roundId, address indexed player, BetOutcome outcome, uint256 paid
-    );
-    event Payout(uint256 indexed betId, address indexed to, address indexed token, uint256 amount);
-    // The push transfer failed; the amount is held for withdraw().
-    event PayoutDeferred(uint256 indexed betId, address indexed to, address indexed token, uint256 amount);
-    event Withdrawn(address indexed account, address indexed token, uint256 amount);
-    event HouseFunded(address indexed from, address indexed token, uint256 amount);
-    event HouseWithdrawn(address indexed to, address indexed token, uint256 amount);
-    event OperatorUpdated(address indexed operator, bool enabled);
-    event TokenAllowed(address indexed token, bool allowed);
-    event BetLimitsUpdated(address indexed token, uint256 minBet, uint256 maxBet);
-    event MultiplierUpdated(BetKind kind, uint8 number, uint32 multiplierBps);
-    event RevealWindowUpdated(uint64 revealWindow);
-    event BetCutoffUpdated(uint64 betCutoff);
-    event RoundDurationUpdated(uint64 roundDuration);
-    // OpenZeppelin Pausable signatures (account not indexed, same as OZ)
-    event Paused(address account);
-    event Unpaused(address account);
 }

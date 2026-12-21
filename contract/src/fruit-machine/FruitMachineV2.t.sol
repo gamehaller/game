@@ -5,8 +5,17 @@ import "forge-std/Test.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {GameRouterV2} from "../GameRouterV2.sol";
 import {FruitMachineV2Impl} from "./FruitMachineV2Impl.sol";
+import {FruitMachineV2Ext} from "./FruitMachineV2Ext.sol";
+import {FruitMachineV2Common} from "./FruitMachineV2Common.sol";
+
+// The router's whole ABI (impl + extension, SPEC D20) as one type for the tests; never deployed.
+abstract contract FruitMachineV2Game is FruitMachineV2Impl, FruitMachineV2Ext {
+    // Both halves check the owner (the extension for HouseRakeV2); only for the compiler.
+    function _checkOwner() internal view override(FruitMachineV2Impl, FruitMachineV2Ext) {}
+}
 import {FmStatus, FmMode} from "./FruitMachineStorageV2.sol";
 import {PlayerAccessV2, ACCESS_DENYLIST, ACCESS_ALLOWLIST} from "../PlayerAccessV2.sol";
+import {HouseRakeLib, HouseRakeV2} from "../HouseRakeV2.sol";
 
 contract FMToken is ERC20 {
     mapping(address => bool) public blocked;
@@ -33,7 +42,7 @@ interface FMVmEvmVersion {
 
 contract FruitMachineV2Test is Test {
     GameRouterV2 router;
-    FruitMachineV2Impl game;
+    FruitMachineV2Game game;
     FMToken token;
 
     address owner = address(0x1);
@@ -71,9 +80,9 @@ contract FruitMachineV2Test is Test {
     function setUp() public {
         vm.roll(100);
         vm.warp(1_000_000);
-        FruitMachineV2Impl impl = new FruitMachineV2Impl();
+        FruitMachineV2Impl impl = new FruitMachineV2Impl(address(new FruitMachineV2Ext()));
         router = new GameRouterV2(address(impl), owner);
-        game = FruitMachineV2Impl(address(router));
+        game = FruitMachineV2Game(payable(address(router)));
         game.initialize();
         token = new FMToken();
         vm.startPrank(owner);
@@ -198,7 +207,7 @@ contract FruitMachineV2Test is Test {
 
     function _pendingLocked() internal view returns (uint256 locked) {
         for (uint256 i = 0; i < spinIds.length; i++) {
-            FruitMachineV2Impl.SpinView memory v = game.getSpin(spinIds[i]);
+            FruitMachineV2Common.SpinView memory v = game.getSpin(spinIds[i]);
             if (v.status == FmStatus.Pending && v.token == address(token)) locked += v.stake + v.houseStake;
         }
     }
@@ -228,9 +237,9 @@ contract FruitMachineV2Test is Test {
         assertFalse(d || a);
         assertTrue(game.canPlay(alice));
         vm.startPrank(alice);
-        vm.expectRevert(FruitMachineV2Impl.NotOwner.selector);
+        vm.expectRevert(FruitMachineV2Common.NotOwner.selector);
         game.setAccessMode(true, true);
-        vm.expectRevert(FruitMachineV2Impl.NotOwner.selector);
+        vm.expectRevert(FruitMachineV2Common.NotOwner.selector);
         game.setAccessList(ACCESS_ALLOWLIST, new address[](1), true);
         vm.stopPrank();
     }
@@ -281,7 +290,7 @@ contract FruitMachineV2Test is Test {
     function test_Version() public view {
         (bytes32 g, uint16 major, uint16 minor, uint16 patch) = game.version();
         assertEq(g, keccak256("game.fruit-machine"));
-        assertEq(abi.encode(major, minor, patch), abi.encode(uint16(1), uint16(4), uint16(0)));
+        assertEq(abi.encode(major, minor, patch), abi.encode(uint16(1), uint16(6), uint16(0)));
     }
 
     // The page's board (export A.fruit.cells), clockwise from the top-left corner.
@@ -402,13 +411,13 @@ contract FruitMachineV2Test is Test {
         uint128[8] memory b = _bets(BAR, 100e6);
         uint256 before = token.balanceOf(alice);
         uint256 id = _spin(alice, b);
-        FruitMachineV2Impl.SpinView memory v = game.getSpin(id);
+        FruitMachineV2Common.SpinView memory v = game.getSpin(id);
         assertEq(v.stake, 100e6);
         assertEq(v.houseStake, 199 * 100e6);
         assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS - 199 * 100e6);
         assertEq(token.balanceOf(alice), before - 100e6);
-        assertEq(uint8(game.previewSpin(id).phase), uint8(FruitMachineV2Impl.Phase.Drawing));
-        vm.expectRevert(FruitMachineV2Impl.NothingToSettle.selector);
+        assertEq(uint8(game.previewSpin(id).phase), uint8(FruitMachineV2Common.Phase.Drawing));
+        vm.expectRevert(FruitMachineV2Common.NothingToSettle.selector);
         game.settle(id);
         _ledger();
     }
@@ -417,23 +426,23 @@ contract FruitMachineV2Test is Test {
         uint128[8] memory b = _all(10e6);
         uint256 id = _spin(alice, b);
         _mine(id, _find(id, FmMode.Train, b, true));
-        FruitMachineV2Impl.Preview memory p = game.previewSpin(id);
-        assertEq(uint8(p.phase), uint8(FruitMachineV2Impl.Phase.Settleable));
+        FruitMachineV2Common.Preview memory p = game.previewSpin(id);
+        assertEq(uint8(p.phase), uint8(FruitMachineV2Common.Phase.Settleable));
         assertGt(p.payout, 0);
         uint256 before = token.balanceOf(alice);
         vm.prank(keeper);
         game.settle(id);
         assertEq(token.balanceOf(alice), before + p.payout);
-        FruitMachineV2Impl.SpinView memory v = game.getSpin(id);
+        FruitMachineV2Common.SpinView memory v = game.getSpin(id);
         assertEq(uint8(v.status), uint8(FmStatus.Settled));
         assertEq(uint8(v.mode), uint8(FmMode.Train));
         assertEq(v.lit, p.lit);
         assertEq(v.payout, p.payout);
         assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS + 80e6 - p.payout);
-        FruitMachineV2Impl.Preview memory q = game.previewSpin(id);
-        assertEq(uint8(q.phase), uint8(FruitMachineV2Impl.Phase.Settled));
+        FruitMachineV2Common.Preview memory q = game.previewSpin(id);
+        assertEq(uint8(q.phase), uint8(FruitMachineV2Common.Phase.Settled));
         assertEq(q.payout, p.payout);
-        vm.expectRevert(FruitMachineV2Impl.NothingToSettle.selector);
+        vm.expectRevert(FruitMachineV2Common.NothingToSettle.selector);
         game.settle(id);
         _ledger();
     }
@@ -457,12 +466,12 @@ contract FruitMachineV2Test is Test {
     function test_ExpiredHash_Forfeits_NoHistory() public {
         uint256 id = _spin(alice, _all(1e6));
         vm.roll(game.getSpin(id).spinBlock + 257);
-        assertEq(uint8(game.previewSpin(id).phase), uint8(FruitMachineV2Impl.Phase.Expired));
+        assertEq(uint8(game.previewSpin(id).phase), uint8(FruitMachineV2Common.Phase.Expired));
         uint256 before = token.balanceOf(alice);
         vm.expectEmit(true, true, false, false, address(router));
-        emit FruitMachineV2Impl.SpinForfeited(id, alice);
+        emit FruitMachineV2Common.SpinForfeited(id, alice);
         game.settle(id);
-        FruitMachineV2Impl.SpinView memory v = game.getSpin(id);
+        FruitMachineV2Common.SpinView memory v = game.getSpin(id);
         assertTrue(v.forfeited);
         assertEq(v.payout, 0);
         assertEq(token.balanceOf(alice), before);
@@ -479,8 +488,8 @@ contract FruitMachineV2Test is Test {
         uint64 sb = game.getSpin(id).spinBlock;
         vm.roll(sb + 5000);
         vm.store(HISTORY, bytes32(uint256(sb) % 8191), h);
-        FruitMachineV2Impl.Preview memory p = game.previewSpin(id);
-        assertEq(uint8(p.phase), uint8(FruitMachineV2Impl.Phase.Settleable));
+        FruitMachineV2Common.Preview memory p = game.previewSpin(id);
+        assertEq(uint8(p.phase), uint8(FruitMachineV2Common.Phase.Settleable));
         game.settle(id);
         assertEq(game.getSpin(id).payout, p.payout);
         assertGt(p.payout, 0);
@@ -523,7 +532,7 @@ contract FruitMachineV2Test is Test {
         // A lone BAR bet locks 199x its stake.
         uint128 tooMuch = uint128(free / 199 + 1);
         vm.expectRevert(
-            abi.encodeWithSelector(FruitMachineV2Impl.InsufficientLiquidity.selector, free, uint256(tooMuch) * 199)
+            abi.encodeWithSelector(FruitMachineV2Common.InsufficientLiquidity.selector, free, uint256(tooMuch) * 199)
         );
         vm.prank(alice);
         game.spin(address(token), _bets(BAR, tooMuch));
@@ -534,7 +543,7 @@ contract FruitMachineV2Test is Test {
     function test_WithdrawHouse_CannotTouchLocked() public {
         _spin(alice, _bets(BAR, 1_000e6));
         uint256 free = game.availableLiquidity(address(token));
-        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Impl.InsufficientLiquidity.selector, free, free + 1));
+        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Common.InsufficientLiquidity.selector, free, free + 1));
         vm.prank(owner);
         game.withdrawHouse(address(token), free + 1, owner);
         vm.prank(owner);
@@ -549,16 +558,16 @@ contract FruitMachineV2Test is Test {
         game.setMaxSymbolStake(address(token), 500);
         vm.stopPrank();
         vm.startPrank(alice);
-        vm.expectRevert(FruitMachineV2Impl.InvalidAmount.selector);
+        vm.expectRevert(FruitMachineV2Common.InvalidAmount.selector);
         game.spin(address(token), _all(0));
-        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Impl.StakeBelowMinimum.selector, 10));
+        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Common.StakeBelowMinimum.selector, 10));
         game.spin(address(token), _bets(APPLE, 9));
-        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Impl.SymbolStakeAboveMaximum.selector, STAR, 500));
+        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Common.SymbolStakeAboveMaximum.selector, STAR, 500));
         game.spin(address(token), _bets(STAR, 501));
-        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Impl.StakeAboveMaximum.selector, 2000));
+        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Common.StakeAboveMaximum.selector, 2000));
         game.spin(address(token), _all(251));
         game.spin(address(token), _all(250));
-        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Impl.TokenNotAllowed.selector, address(0xDEAD)));
+        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Common.TokenNotAllowed.selector, address(0xDEAD)));
         game.spin(address(0xDEAD), _all(1));
         vm.stopPrank();
     }
@@ -567,7 +576,7 @@ contract FruitMachineV2Test is Test {
         uint256 id = _spin(alice, _all(1e6));
         vm.prank(owner);
         game.pause();
-        vm.expectRevert(FruitMachineV2Impl.GamePaused.selector);
+        vm.expectRevert(FruitMachineV2Common.GamePaused.selector);
         vm.prank(alice);
         game.spin(address(token), _all(1e6));
         vm.roll(block.number + 1);
@@ -591,7 +600,7 @@ contract FruitMachineV2Test is Test {
         vm.prank(alice);
         game.withdraw(address(token));
         assertEq(token.balanceOf(alice), before + payout);
-        vm.expectRevert(FruitMachineV2Impl.NothingToWithdraw.selector);
+        vm.expectRevert(FruitMachineV2Common.NothingToWithdraw.selector);
         vm.prank(alice);
         game.withdraw(address(token));
     }
@@ -600,10 +609,10 @@ contract FruitMachineV2Test is Test {
         vm.prank(owner);
         game.fundHouse{value: 500 ether}(NATIVE, 500 ether);
         uint128[8] memory b = _all(0.1 ether);
-        vm.expectRevert(FruitMachineV2Impl.InvalidValue.selector);
+        vm.expectRevert(FruitMachineV2Common.InvalidValue.selector);
         vm.prank(alice);
         game.spin{value: 0.7 ether}(NATIVE, b);
-        vm.expectRevert(FruitMachineV2Impl.InvalidValue.selector);
+        vm.expectRevert(FruitMachineV2Common.InvalidValue.selector);
         vm.prank(alice);
         game.spin{value: 1}(address(token), _all(1));
         vm.prank(alice);
@@ -618,39 +627,39 @@ contract FruitMachineV2Test is Test {
 
     function test_Admin_OnlyOwnerAndBounds() public {
         vm.startPrank(alice);
-        vm.expectRevert(FruitMachineV2Impl.NotOwner.selector);
+        vm.expectRevert(FruitMachineV2Common.NotOwner.selector);
         game.setMinStake(address(token), 1);
-        vm.expectRevert(FruitMachineV2Impl.NotOwner.selector);
+        vm.expectRevert(FruitMachineV2Common.NotOwner.selector);
         game.setMaxStake(address(token), 1);
-        vm.expectRevert(FruitMachineV2Impl.NotOwner.selector);
+        vm.expectRevert(FruitMachineV2Common.NotOwner.selector);
         game.setMaxSymbolStake(address(token), 1);
-        vm.expectRevert(FruitMachineV2Impl.NotOwner.selector);
+        vm.expectRevert(FruitMachineV2Common.NotOwner.selector);
         game.setTokenAllowed(address(token), false);
-        vm.expectRevert(FruitMachineV2Impl.NotOwner.selector);
+        vm.expectRevert(FruitMachineV2Common.NotOwner.selector);
         game.pause();
-        vm.expectRevert(FruitMachineV2Impl.NotOwner.selector);
+        vm.expectRevert(FruitMachineV2Common.NotOwner.selector);
         game.withdrawHouse(address(token), 1, alice);
         vm.stopPrank();
         vm.startPrank(owner);
-        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Impl.MinStakeNotSet.selector, address(0xBEEF)));
+        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Common.MinStakeNotSet.selector, address(0xBEEF)));
         game.setTokenAllowed(address(0xBEEF), true);
         game.setMinStake(address(0xBEEF), 1);
-        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Impl.MaxSymbolStakeNotSet.selector, address(0xBEEF)));
+        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Common.MaxSymbolStakeNotSet.selector, address(0xBEEF)));
         game.setTokenAllowed(address(0xBEEF), true);
-        vm.expectRevert(FruitMachineV2Impl.InvalidMaxSymbolStake.selector);
+        vm.expectRevert(FruitMachineV2Common.InvalidMaxSymbolStake.selector);
         game.setMaxSymbolStake(address(0xBEEF), 0);
         game.setMaxSymbolStake(address(0xBEEF), 1);
         game.setTokenAllowed(address(0xBEEF), true);
-        vm.expectRevert(FruitMachineV2Impl.InvalidMinStake.selector);
+        vm.expectRevert(FruitMachineV2Common.InvalidMinStake.selector);
         game.setMinStake(address(token), 0);
         game.setMaxStake(address(token), 100);
-        vm.expectRevert(FruitMachineV2Impl.InvalidMinStake.selector);
+        vm.expectRevert(FruitMachineV2Common.InvalidMinStake.selector);
         game.setMinStake(address(token), 101);
         game.setMinStake(address(token), 50);
-        vm.expectRevert(FruitMachineV2Impl.InvalidMaxStake.selector);
+        vm.expectRevert(FruitMachineV2Common.InvalidMaxStake.selector);
         game.setMaxStake(address(token), 49);
         vm.stopPrank();
-        vm.expectRevert(FruitMachineV2Impl.AlreadyInitialized.selector);
+        vm.expectRevert(FruitMachineV2Common.AlreadyInitialized.selector);
         game.initialize();
     }
 
@@ -676,18 +685,18 @@ contract FruitMachineV2Test is Test {
         assertEq(game.delegateOf(alice), keeper);
         assertEq(game.pendingWithdrawal(NATIVE, alice), 1 ether);
         vm.prank(alice);
-        vm.expectRevert(FruitMachineV2Impl.InvalidValue.selector);
+        vm.expectRevert(FruitMachineV2Common.InvalidValue.selector);
         game.deposit{value: 1}(NATIVE, 2, address(0));
         vm.prank(alice);
-        vm.expectRevert(FruitMachineV2Impl.InvalidAmount.selector);
+        vm.expectRevert(FruitMachineV2Common.InvalidAmount.selector);
         game.deposit(address(token), 0, address(0));
         vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Impl.TokenNotAllowed.selector, address(0xBEEF)));
+        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Common.TokenNotAllowed.selector, address(0xBEEF)));
         game.deposit(address(0xBEEF), 1, address(0));
         vm.prank(owner);
         game.pause();
         vm.prank(alice);
-        vm.expectRevert(FruitMachineV2Impl.GamePaused.selector);
+        vm.expectRevert(FruitMachineV2Common.GamePaused.selector);
         game.deposit(address(token), 1, address(0));
         // the balance still comes out while paused, to the player only
         uint256 before = token.balanceOf(alice);
@@ -706,7 +715,7 @@ contract FruitMachineV2Test is Test {
         uint256 walletBefore = token.balanceOf(alice);
         uint256 id = _spinFor(keeper, alice, b);
         assertEq(game.pendingWithdrawal(address(token), alice), 920e6);
-        FruitMachineV2Impl.SpinView memory v = game.getSpin(id);
+        FruitMachineV2Common.SpinView memory v = game.getSpin(id);
         assertEq(v.player, alice);
         assertTrue(v.fromBalance);
         _mine(id, _find(id, FmMode.Train, b, true));
@@ -719,7 +728,7 @@ contract FruitMachineV2Test is Test {
         // the player may spinFor themselves too
         _spinFor(alice, alice, _bets(APPLE, 1e6));
         vm.prank(keeper);
-        vm.expectRevert(FruitMachineV2Impl.NothingToWithdraw.selector);
+        vm.expectRevert(FruitMachineV2Common.NothingToWithdraw.selector);
         game.withdraw(address(token));
         vm.prank(alice);
         game.withdraw(address(token));
@@ -731,26 +740,26 @@ contract FruitMachineV2Test is Test {
         vm.prank(alice);
         game.deposit(address(token), 50e6, keeper);
         vm.prank(bob);
-        vm.expectRevert(FruitMachineV2Impl.NotPlayerOrDelegate.selector);
+        vm.expectRevert(FruitMachineV2Common.NotPlayerOrDelegate.selector);
         game.spinFor(alice, address(token), _all(1e6));
         vm.prank(keeper);
-        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Impl.InsufficientBalance.selector, 50e6, 80e6));
+        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Common.InsufficientBalance.selector, 50e6, 80e6));
         game.spinFor(alice, address(token), _all(10e6));
         // a delegate of alice is nobody else's
         vm.prank(keeper);
-        vm.expectRevert(FruitMachineV2Impl.NotPlayerOrDelegate.selector);
+        vm.expectRevert(FruitMachineV2Common.NotPlayerOrDelegate.selector);
         game.spinFor(bob, address(token), _all(1e6));
         // limits apply as for spin()
         vm.prank(owner);
         game.setMaxSymbolStake(address(token), 5e6);
         vm.prank(keeper);
-        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Impl.SymbolStakeAboveMaximum.selector, APPLE, 5e6));
+        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Common.SymbolStakeAboveMaximum.selector, APPLE, 5e6));
         game.spinFor(alice, address(token), _bets(APPLE, 6e6));
         // revoked
         vm.prank(alice);
         game.setDelegate(address(0));
         vm.prank(keeper);
-        vm.expectRevert(FruitMachineV2Impl.NotPlayerOrDelegate.selector);
+        vm.expectRevert(FruitMachineV2Common.NotPlayerOrDelegate.selector);
         game.spinFor(alice, address(token), _bets(APPLE, 1e6));
     }
 
@@ -842,7 +851,7 @@ contract FruitMachineV2Test is Test {
         uint256 before = _spin(alice, b);
         bytes32 h = _find(before, FmMode.Train, b, true);
         _mine(before, h);
-        FruitMachineV2Impl.Preview memory p0 = game.previewSpin(before);
+        FruitMachineV2Common.Preview memory p0 = game.previewSpin(before);
 
         uint32[24] memory n;
         (n[8], n[11]) = (1, 1); // watermelon x2 or orange x2, each symbol returning exactly 100%
@@ -851,7 +860,7 @@ contract FruitMachineV2Test is Test {
         assertEq(oid, 1);
         assertEq(game.currentOddsId(), 1);
 
-        FruitMachineV2Impl.Preview memory p1 = game.previewSpin(before);
+        FruitMachineV2Common.Preview memory p1 = game.previewSpin(before);
         assertEq(abi.encode(p1), abi.encode(p0), "pending spin unchanged");
         (FmMode m0, uint8 t0, uint32 l0) = game.computeResult(h, before);
         assertEq(uint8(m0), uint8(FmMode.Train));
@@ -887,25 +896,25 @@ contract FruitMachineV2Test is Test {
         uint32[24] memory n;
         n[11] = 1; // orange x2 alone: 200%
         vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Impl.RtpAboveMaximum.selector, ORANGE, 2_000_000));
+        vm.expectRevert(abi.encodeWithSelector(FruitMachineV2Common.RtpAboveMaximum.selector, ORANGE, 2_000_000));
         game.setOdds(0, n, _noModes());
         vm.prank(owner);
-        vm.expectRevert(FruitMachineV2Impl.InvalidOdds.selector);
+        vm.expectRevert(FruitMachineV2Common.InvalidOdds.selector);
         game.setOdds(10_001, n, _noModes());
         uint32[24] memory onLuck;
         onLuck[9] = 1;
         vm.prank(owner);
-        vm.expectRevert(FruitMachineV2Impl.InvalidOdds.selector);
+        vm.expectRevert(FruitMachineV2Common.InvalidOdds.selector);
         game.setOdds(0, onLuck, _noModes());
         uint32[24] memory none;
         vm.prank(owner);
-        vm.expectRevert(FruitMachineV2Impl.InvalidOdds.selector);
+        vm.expectRevert(FruitMachineV2Common.InvalidOdds.selector);
         game.setOdds(5000, none, _noModes()); // neither branch has weights
         (uint16 luck, uint32[24] memory normal, uint16[15] memory modes) = _defaults();
         vm.prank(alice);
-        vm.expectRevert(FruitMachineV2Impl.NotOwner.selector);
+        vm.expectRevert(FruitMachineV2Common.NotOwner.selector);
         game.setOdds(luck, normal, modes);
-        vm.expectRevert(FruitMachineV2Impl.OddsNotFound.selector);
+        vm.expectRevert(FruitMachineV2Common.OddsNotFound.selector);
         game.odds(1);
         // the built-in values are accepted as a new table (how the admin page resets)
         vm.prank(owner);
@@ -940,7 +949,148 @@ contract FruitMachineV2Test is Test {
         _ledger();
     }
 
+    // ---------- house rake (SPEC D21) ----------
+
+    function _setRake(address t, uint16 bps) internal {
+        vm.prank(owner);
+        game.setRakeBps(t, bps);
+    }
+
+    // A block hash whose board pays b more than its stake (above) or something up to it.
+    function _findGross(uint256 id, uint128[8] memory b, bool above) internal view returns (bytes32 h, uint256 gross) {
+        uint256 stake = _sum(b);
+        for (uint256 salt = 0; salt < 20_000; salt++) {
+            h = keccak256(abi.encode("gross", id, salt));
+            (FmMode m,, uint32 lit) = game.computeResult(h, id);
+            gross = game.payoutOf(b, m, lit);
+            if (above ? gross > stake : gross != 0 && gross <= stake) return (h, gross);
+        }
+        revert("not found");
+    }
+
+    function test_Rake_OwnerOnlyAndCapped() public {
+        assertEq(game.rakeBps(address(token)), 0);
+        vm.prank(alice);
+        vm.expectRevert(FruitMachineV2Common.NotOwner.selector);
+        game.setRakeBps(address(token), 500);
+        vm.prank(owner);
+        vm.expectRevert(HouseRakeV2.InvalidRakeBps.selector);
+        game.setRakeBps(address(token), 2_001);
+        vm.prank(owner);
+        vm.expectEmit(address(router));
+        emit HouseRakeV2.RakeBpsUpdated(address(token), 2_000);
+        game.setRakeBps(address(token), 2_000);
+        assertEq(game.rakeBps(address(token)), 2_000);
+        assertEq(game.rakeBps(NATIVE), 0, "per token");
+    }
+
+    // 7% of (payout - stake): previewed, paid and recorded net; the house keeps the rake.
+    function test_Rake_WinPaysNet() public {
+        _setRake(address(token), 700);
+        uint128[8] memory b = _bets(APPLE, 10e6);
+        uint256 id = _spin(alice, b);
+        (bytes32 h, uint256 gross) = _findGross(id, b, true);
+        _mine(id, h);
+        uint256 rake = (gross - 10e6) * 700 / 10_000;
+        assertGt(rake, 0);
+        uint256 net = gross - rake;
+        FruitMachineV2Common.Preview memory p = game.previewSpin(id);
+        assertEq(p.payout, net, "preview is net");
+        assertEq(game.rakeOf(id), 0, "0 before settlement");
+        uint256 before = token.balanceOf(alice);
+        vm.expectEmit(address(router));
+        emit HouseRakeLib.RakeTaken(id, alice, address(token), rake);
+        vm.expectEmit(address(router));
+        emit FruitMachineV2Common.SpinSettled(id, alice, p.mode, p.target, p.lit, net);
+        vm.expectEmit(address(router));
+        emit FruitMachineV2Common.Payout(id, alice, address(token), net);
+        vm.prank(keeper);
+        game.settle(id);
+        assertEq(token.balanceOf(alice), before + net);
+        assertEq(game.getSpin(id).payout, net);
+        assertEq(game.previewSpin(id).payout, net);
+        assertEq(game.rakeOf(id), rake);
+        assertEq(game.rakeTotal(address(token)), rake);
+        assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS + 10e6 - net);
+        _ledger();
+    }
+
+    // A payout that does not exceed the stake (nor a forfeit) is not raked.
+    function test_Rake_NotOnPayoutUpToStakeOrForfeit() public {
+        _setRake(address(token), 2_000);
+        uint128[8] memory b = _all(10e6);
+        uint256 id = _spin(alice, b);
+        (bytes32 h, uint256 gross) = _findGross(id, b, false);
+        _mine(id, h);
+        assertEq(game.previewSpin(id).payout, gross);
+        vm.recordLogs();
+        game.settle(id);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i = 0; i < logs.length; i++) {
+            assertTrue(logs[i].topics[0] != HouseRakeLib.RakeTaken.selector, "no RakeTaken");
+        }
+        assertEq(game.getSpin(id).payout, gross);
+        assertEq(game.rakeOf(id), 0);
+
+        uint256 lost = _spin(alice, b);
+        vm.roll(game.getSpin(lost).spinBlock + 257);
+        game.settle(lost);
+        assertTrue(game.getSpin(lost).forfeited);
+        assertEq(game.rakeOf(lost), 0);
+        assertEq(game.rakeTotal(address(token)), 0);
+        _ledger();
+    }
+
+    // Each spin keeps the rate of its token when it was placed.
+    function test_Rake_RateLockedAtSpin() public {
+        _setRake(address(token), 700);
+        uint128[8] memory b = _bets(APPLE, 10e6);
+        uint256 id = _spin(alice, b);
+        vm.prank(owner);
+        game.fundHouse{value: 10 ether}(NATIVE, 10 ether);
+        vm.prank(alice);
+        uint256 nativeId = game.spin{value: 0.01 ether}(NATIVE, _bets(APPLE, 0.01 ether));
+        _setRake(address(token), 2_000);
+        uint256 id2 = _spin(alice, b);
+        _setRake(address(token), 0);
+        uint256 id3 = _spin(alice, b);
+        assertEq(game.rakeBpsOf(id), 700);
+        assertEq(game.rakeBpsOf(nativeId), 0, "per token");
+        assertEq(game.rakeBpsOf(id2), 2_000);
+        assertEq(game.rakeBpsOf(id3), 0);
+        (bytes32 h, uint256 gross) = _findGross(id, b, true);
+        _mine(id, h);
+        game.settle(id);
+        assertEq(game.rakeOf(id), (gross - 10e6) * 700 / 10_000);
+        assertEq(game.getSpin(id).payout, gross - game.rakeOf(id));
+        _ledger();
+    }
+
+    // spinFor from the game balance: the net payout is credited back to the balance.
+    function test_Rake_BalanceModeCreditsNet() public {
+        _setRake(address(token), 700);
+        vm.prank(alice);
+        game.deposit(address(token), 100e6, keeper);
+        uint128[8] memory b = _bets(APPLE, 10e6);
+        uint256 id = _spinFor(keeper, alice, b);
+        (bytes32 h, uint256 gross) = _findGross(id, b, true);
+        _mine(id, h);
+        uint256 rake = (gross - 10e6) * 700 / 10_000;
+        uint256 net = gross - rake;
+        uint256 walletBefore = token.balanceOf(alice);
+        vm.expectEmit(address(router));
+        emit FruitMachineV2Common.PayoutCredited(id, alice, address(token), net);
+        game.settle(id);
+        assertEq(token.balanceOf(alice), walletBefore, "nothing pushed");
+        assertEq(game.pendingWithdrawal(address(token), alice), 90e6 + net);
+        assertEq(game.rakeOf(id), rake);
+        assertEq(game.rakeTotal(address(token)), rake);
+        assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS + 10e6 - net);
+        _ledger();
+    }
+
     function testFuzz_Ledger(uint256 salt) public {
+        _setRake(address(token), 700);
         uint256 total = token.balanceOf(alice) + token.balanceOf(bob) + token.balanceOf(address(router));
         for (uint256 i = 0; i < 12; i++) {
             uint256 r = uint256(keccak256(abi.encode(salt, i)));

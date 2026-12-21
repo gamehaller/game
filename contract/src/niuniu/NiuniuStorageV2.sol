@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import {PlayerAccess} from "../PlayerAccessV2.sol";
 import {TokenList} from "../TokenListV2.sol";
+import {HouseRake} from "../HouseRakeV2.sol";
 
 // Storage of the daemon-less niuniu (斗牛, contract/src/SPEC.md §4B).
 bytes32 constant NIUNIU_STORAGE_V2 = keccak256("game.niuniu.storage.v2");
@@ -63,7 +64,9 @@ struct NiuniuStorageV2 {
     PlayerAccess access;
     // v1.2.0: on-chain token list (SPEC D19), two slots taken from __gap.
     TokenList tokenList;
-    uint256[36] __gap;
+    // v1.3.0: house rake (SPEC D21), four slots taken from __gap.
+    HouseRake rake;
+    uint256[32] __gap;
 }
 
 library NiuniuStorageV2Lib {

@@ -7,6 +7,7 @@ import {GameProxyStorage, GAME_PROXY_STORAGE_SLOT} from "../GameProxyStorage.sol
 import {IGameVersion} from "../IGameVersion.sol";
 import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
 import {TokenList, TokenListV2} from "../TokenListV2.sol";
+import {HouseRake, HouseRakeLib, HouseRakeV2} from "../HouseRakeV2.sol";
 import {
     BlackjackStorageV2, BlackjackStorageV2Lib, BjRound, BjStatus, BjPending, BjOutcome
 } from "./BlackjackStorageV2.sol";
@@ -25,7 +26,7 @@ import {
 // No free option: once the pending hash expires, or the player sits past the deadline
 // with a decision to make, the round settles as a loss of the stake (all a hand can lose).
 // Fairness assumes the block producer does not play (it can grind block hashes, SPEC §2.3).
-contract BlackjackV2Impl is IGameVersion, PlayerAccessV2, TokenListV2 {
+contract BlackjackV2Impl is IGameVersion, PlayerAccessV2, TokenListV2, HouseRakeV2 {
     using SafeERC20 for IERC20;
 
     // version()'s game id. Kept here rather than in IGameVersion's GameIds so adding this
@@ -34,7 +35,7 @@ contract BlackjackV2Impl is IGameVersion, PlayerAccessV2, TokenListV2 {
 
     // This impl's release (SPEC §5.3).
     uint16 internal constant VERSION_MAJOR = 1;
-    uint16 internal constant VERSION_MINOR = 2;
+    uint16 internal constant VERSION_MINOR = 3;
     uint16 internal constant VERSION_PATCH = 0;
 
     // The pending hash is readable for 256 blocks without EIP-2935 (12.8 min on a 3 s
@@ -174,7 +175,11 @@ contract BlackjackV2Impl is IGameVersion, PlayerAccessV2, TokenListV2 {
         return BlackjackStorageV2Lib.get().tokenList;
     }
 
-    function _checkOwner() internal view override onlyOwner {}
+    function _rakeStorage() internal view override returns (HouseRake storage) {
+        return BlackjackStorageV2Lib.get().rake;
+    }
+
+    function _checkOwner() internal view override(PlayerAccessV2, HouseRakeV2) onlyOwner {}
 
     function _proxy() internal pure returns (GameProxyStorage storage s) {
         bytes32 slot = GAME_PROXY_STORAGE_SLOT;
@@ -239,6 +244,8 @@ contract BlackjackV2Impl is IGameVersion, PlayerAccessV2, TokenListV2 {
         r.pendingBlock = uint64(block.number);
         r.deadline = uint64(block.timestamp) + s.actionWindow;
         s.activeRound[msg.sender] = id;
+        // The house rake (SPEC D21) of the whole round is the rate now.
+        HouseRakeLib.lock(s.rake, id, token);
 
         _pullStake(token, msg.sender, amount);
         emit RoundCreated(id, msg.sender, token, amount, delegate);
@@ -362,6 +369,8 @@ contract BlackjackV2Impl is IGameVersion, PlayerAccessV2, TokenListV2 {
         else if (outcome == BjOutcome.Push) payout = amount;
 
         address player = r.player;
+        // The house rake (SPEC D21) on the net win stays in houseBalance; a push is never raked.
+        payout -= HouseRakeLib.take(s.rake, id, player, r.token, amount, payout);
         r.status = BjStatus.Settled;
         r.pending = BjPending.None;
         r.outcome = outcome;

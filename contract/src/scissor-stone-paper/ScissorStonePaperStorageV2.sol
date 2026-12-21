@@ -5,6 +5,7 @@ import {EnumerableSet} from "@openzeppelin/contracts/utils/structs/EnumerableSet
 import {Choice, RoundStatus, Outcome} from "./ScissorStonePaperStorage.sol";
 import {PlayerAccess} from "../PlayerAccessV2.sol";
 import {TokenList} from "../TokenListV2.sol";
+import {HouseRake} from "../HouseRakeV2.sol";
 
 // Storage slot for the V2 (daemon-less, player vs house) implementation. Not shared with
 // V1: a V1 router is never upgraded to V2, V2 is only used for new deployments.
@@ -98,8 +99,11 @@ struct ScissorStonePaperStorageV2 {
 
     // v1.2.0: on-chain token list (SPEC D19), two slots taken from __gap.
     TokenList tokenList;
+
+    // v1.3.0: house rake (SPEC D21), four slots taken from __gap.
+    HouseRake rake;
     // Reserve slots for future upgrades
-    uint256[27] __gap;
+    uint256[23] __gap;
 }
 
 library ScissorStonePaperStorageV2Lib {

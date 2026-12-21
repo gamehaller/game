@@ -3,6 +3,87 @@ pragma solidity ^0.8.20;
 
 import {Pick, Color, RoundStatus, BetOutcome, PICK_COUNT} from "./LuckyNumberStorage.sol";
 
+// The types and events of ILuckyNumberV1, which LuckyNumberV2Common shares with the impl and its
+// extension (SPEC D20) without either having to implement every function.
+interface ILuckyNumberV1Types {
+    struct RoundView {
+        uint256 id;
+        bytes32 seedHash;
+        bytes32 seed;
+        uint64 betDeadline;
+        uint64 revealTime;
+        uint64 revealDeadline;
+        // 0 until lock(); entropy is the hash of lockBlock, 0 until revealed.
+        uint64 lockBlock;
+        bytes32 entropy;
+        RoundStatus status;
+        // Drawn number; only meaningful when status == Revealed (0 is a real result).
+        uint8 result;
+        // Colour of result; None until Revealed.
+        Color color;
+        uint256 betCount;
+        // Bets per pick, indexed by Pick (index 0 unused).
+        uint256[PICK_COUNT] betsByPick;
+        // Bets still to be claimed once final (winners, or every bet if Cancelled).
+        uint256 owedBets;
+    }
+
+    struct BetView {
+        uint256 id;
+        uint256 roundId;
+        address player;
+        address token;
+        uint256 amount;
+        // Paid on a win (amount * the pick's multiplier at bet time).
+        uint256 payout;
+        Pick pick;
+        bool claimed;
+        BetOutcome outcome;
+        // Won or Refunded and not claimed yet: claim() would pay claimAmount now
+        // (payout if Won; stake plus compensation if Refunded).
+        bool claimable;
+        uint256 claimAmount;
+    }
+
+    // Events
+    // seedHash is indexed so the operator can find the id of a round whose openRound
+    // receipt it lost (it only knows the seedHash it sent).
+    event RoundOpened(
+        uint256 indexed id, bytes32 indexed seedHash, uint64 betDeadline, uint64 revealTime, uint64 revealDeadline
+    );
+    event BetPlaced(
+        uint256 indexed betId,
+        uint256 indexed roundId,
+        address indexed player,
+        Pick pick,
+        address token,
+        uint256 amount,
+        uint256 payout
+    );
+    event RoundLocked(uint256 indexed id, uint256 blockNumber);
+    event RoundRevealed(uint256 indexed id, bytes32 seed, bytes32 entropy, uint8 result, Color color);
+    event RoundCancelled(uint256 indexed id);
+    event BetClaimed(
+        uint256 indexed betId, uint256 indexed roundId, address indexed player, BetOutcome outcome, uint256 paid
+    );
+    event Payout(uint256 indexed betId, address indexed to, address indexed token, uint256 amount);
+    // The push transfer failed; the amount is held for withdraw().
+    event PayoutDeferred(uint256 indexed betId, address indexed to, address indexed token, uint256 amount);
+    event Withdrawn(address indexed account, address indexed token, uint256 amount);
+    event HouseFunded(address indexed from, address indexed token, uint256 amount);
+    event HouseWithdrawn(address indexed to, address indexed token, uint256 amount);
+    event OperatorUpdated(address indexed operator, bool enabled);
+    event TokenAllowed(address indexed token, bool allowed);
+    event BetLimitsUpdated(address indexed token, uint256 minBet, uint256 maxBet);
+    event MultiplierUpdated(Pick indexed pick, uint32 multiplierBps);
+    event RevealWindowUpdated(uint64 revealWindow);
+    event BetCutoffUpdated(uint64 betCutoff);
+    event RoundDurationUpdated(uint64 roundDuration);
+    // OpenZeppelin Pausable signatures (account not indexed, same as OZ)
+    event Paused(address account);
+    event Unpaused(address account);
+}
+
 // Lucky number against the house: a number 0..9 is drawn every round (3 minutes, the
 // last 15 seconds closed to bets) from a commit-reveal seed of the operator mixed with
 // a block hash that nobody knows until betting has closed. Players bet on the number,
@@ -66,46 +147,7 @@ import {Pick, Color, RoundStatus, BetOutcome, PICK_COUNT} from "./LuckyNumberSto
 // Stake token address(0) means the native coin: send it as msg.value. For ERC20 approve
 // the router first and send no value. A claim pays out at once; if the transfer fails
 // (frozen recipient, contract refusing native coin) the amount is parked for withdraw(token).
-interface ILuckyNumberV1 {
-    struct RoundView {
-        uint256 id;
-        bytes32 seedHash;
-        bytes32 seed;
-        uint64 betDeadline;
-        uint64 revealTime;
-        uint64 revealDeadline;
-        // 0 until lock(); entropy is the hash of lockBlock, 0 until revealed.
-        uint64 lockBlock;
-        bytes32 entropy;
-        RoundStatus status;
-        // Drawn number; only meaningful when status == Revealed (0 is a real result).
-        uint8 result;
-        // Colour of result; None until Revealed.
-        Color color;
-        uint256 betCount;
-        // Bets per pick, indexed by Pick (index 0 unused).
-        uint256[PICK_COUNT] betsByPick;
-        // Bets still to be claimed once final (winners, or every bet if Cancelled).
-        uint256 owedBets;
-    }
-
-    struct BetView {
-        uint256 id;
-        uint256 roundId;
-        address player;
-        address token;
-        uint256 amount;
-        // Paid on a win (amount * the pick's multiplier at bet time).
-        uint256 payout;
-        Pick pick;
-        bool claimed;
-        BetOutcome outcome;
-        // Won or Refunded and not claimed yet: claim() would pay claimAmount now
-        // (payout if Won; stake plus compensation if Refunded).
-        bool claimable;
-        uint256 claimAmount;
-    }
-
+interface ILuckyNumberV1 is ILuckyNumberV1Types {
     // Initialization
     function initialize() external;
 
@@ -182,42 +224,4 @@ interface ILuckyNumberV1 {
     function pause() external;
     function unpause() external;
     function isPaused() external view returns (bool);
-
-    // Events
-    // seedHash is indexed so the operator can find the id of a round whose openRound
-    // receipt it lost (it only knows the seedHash it sent).
-    event RoundOpened(
-        uint256 indexed id, bytes32 indexed seedHash, uint64 betDeadline, uint64 revealTime, uint64 revealDeadline
-    );
-    event BetPlaced(
-        uint256 indexed betId,
-        uint256 indexed roundId,
-        address indexed player,
-        Pick pick,
-        address token,
-        uint256 amount,
-        uint256 payout
-    );
-    event RoundLocked(uint256 indexed id, uint256 blockNumber);
-    event RoundRevealed(uint256 indexed id, bytes32 seed, bytes32 entropy, uint8 result, Color color);
-    event RoundCancelled(uint256 indexed id);
-    event BetClaimed(
-        uint256 indexed betId, uint256 indexed roundId, address indexed player, BetOutcome outcome, uint256 paid
-    );
-    event Payout(uint256 indexed betId, address indexed to, address indexed token, uint256 amount);
-    // The push transfer failed; the amount is held for withdraw().
-    event PayoutDeferred(uint256 indexed betId, address indexed to, address indexed token, uint256 amount);
-    event Withdrawn(address indexed account, address indexed token, uint256 amount);
-    event HouseFunded(address indexed from, address indexed token, uint256 amount);
-    event HouseWithdrawn(address indexed to, address indexed token, uint256 amount);
-    event OperatorUpdated(address indexed operator, bool enabled);
-    event TokenAllowed(address indexed token, bool allowed);
-    event BetLimitsUpdated(address indexed token, uint256 minBet, uint256 maxBet);
-    event MultiplierUpdated(Pick indexed pick, uint32 multiplierBps);
-    event RevealWindowUpdated(uint64 revealWindow);
-    event BetCutoffUpdated(uint64 betCutoff);
-    event RoundDurationUpdated(uint64 roundDuration);
-    // OpenZeppelin Pausable signatures (account not indexed, same as OZ)
-    event Paused(address account);
-    event Unpaused(address account);
 }

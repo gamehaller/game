@@ -10,6 +10,7 @@ import {IGameVersion, GameIds} from "../IGameVersion.sol";
 import {IGuessCoinV1} from "./IGuessCoinV1.sol";
 import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
 import {TokenList, TokenListV2} from "../TokenListV2.sol";
+import {HouseRake, HouseRakeLib, HouseRakeV2} from "../HouseRakeV2.sol";
 
 // Heads-or-tails against the house without an operator (see contract/src/SPEC.md §3).
 // Same ABI as GuessCoinV1Impl (plus additions); what differs:
@@ -24,13 +25,13 @@ import {TokenList, TokenListV2} from "../TokenListV2.sol";
 //     and bets never Refunded; revealDeadline is display only.
 //   - Rounds advance lazily: placeBet advances the oldest open rounds, claim advances the
 //     rounds of its bets, and expireRound(s) means "advance" (SPEC §3.5).
-contract GuessCoinV2Impl is IGuessCoinV1, IGameVersion, PlayerAccessV2, TokenListV2 {
+contract GuessCoinV2Impl is IGuessCoinV1, IGameVersion, PlayerAccessV2, TokenListV2, HouseRakeV2 {
     using SafeERC20 for IERC20;
 
     // This impl's release (SPEC §5.3). Bump it with every change and add the release to
     // admin-ui/tools/releases.json; tools/build-bytecode.sh refuses a mismatch.
     uint16 internal constant VERSION_MAJOR = 1;
-    uint16 internal constant VERSION_MINOR = 2;
+    uint16 internal constant VERSION_MINOR = 3;
     uint16 internal constant VERSION_PATCH = 0;
 
     uint32 public constant BPS = 10_000;
@@ -141,7 +142,11 @@ contract GuessCoinV2Impl is IGuessCoinV1, IGameVersion, PlayerAccessV2, TokenLis
         return GuessCoinStorageV2Lib.get().tokenList;
     }
 
-    function _checkOwner() internal view override onlyOwner {}
+    function _rakeStorage() internal view override returns (HouseRake storage) {
+        return GuessCoinStorageV2Lib.get().rake;
+    }
+
+    function _checkOwner() internal view override(PlayerAccessV2, HouseRakeV2) onlyOwner {}
 
     function _getProxyStorage() internal pure returns (GameProxyStorage storage s) {
         bytes32 slot = GAME_PROXY_STORAGE_SLOT;
@@ -206,13 +211,14 @@ contract GuessCoinV2Impl is IGuessCoinV1, IGameVersion, PlayerAccessV2, TokenLis
         uint256 maxBet = s.maxBet[token];
         if (maxBet != 0 && amount > maxBet) revert BetAboveMax(maxBet);
 
-        uint256 payout = amount * s.multiplierBps / BPS;
+        betId = ++s.nextBetId;
+        // The house rake (SPEC D21) comes off the payout now, so the reservation is the raked one.
+        uint256 payout = HouseRakeLib.quote(s.rake, betId, token, amount, s.multiplierBps);
         _pullStake(token, msg.sender, amount);
 
         // Reverts the whole transaction, round opening included, if the house cannot back it.
         _reserve(r, side, token, amount, payout);
 
-        betId = ++s.nextBetId;
         s.bets[betId] = Bet({
             player: msg.sender,
             token: token,
@@ -286,6 +292,7 @@ contract GuessCoinV2Impl is IGuessCoinV1, IGameVersion, PlayerAccessV2, TokenLis
             t.reserved -= paid;
             s.reserved[b.token] -= paid;
             emit BetClaimed(betIds[i], b.roundId, b.player, outcome, paid);
+            HouseRakeLib.claimed(s.rake, betIds[i], b.player, b.token);
             _payout(betIds[i], b.token, b.player, paid);
             claimed++;
         }
@@ -719,7 +726,9 @@ contract GuessCoinV2Impl is IGuessCoinV1, IGameVersion, PlayerAccessV2, TokenLis
         TokenTotals storage t = s.rounds[roundId].totals[token];
         // payout(x) - x <= free + reserved - payoutBySide[side]; reserved >= payoutBySide[side].
         uint256 room = _availableLiquidity(token) + t.reserved - t.payoutBySide[uint8(side)];
-        amount = room * BPS / (s.multiplierBps - BPS);
+        // Bets pay the multiplier after the house rake (SPEC D21).
+        uint256 m = HouseRakeLib.netMultiplier(s.multiplierBps, s.rake.bps[token]);
+        amount = room * BPS / (m > BPS ? m - BPS : 1);
         uint256 cap = s.maxBet[token];
         if (cap != 0 && amount > cap) amount = cap;
     }

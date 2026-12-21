@@ -6,6 +6,7 @@ pragma solidity ^0.8.20;
 import {Round, Bet, PICK_COUNT} from "./LuckyNumberStorage.sol";
 import {PlayerAccess} from "../PlayerAccessV2.sol";
 import {TokenList} from "../TokenListV2.sol";
+import {HouseRake} from "../HouseRakeV2.sol";
 
 // Own namespace: V2 is only deployed fresh (no V1 -> V2 upgrade), so it never reads V1 state.
 bytes32 constant LUCKY_NUMBER_STORAGE_V2 = keccak256("game.lucky-number.storage.v2");
@@ -69,8 +70,11 @@ struct LuckyNumberStorageV2 {
 
     // v1.2.0: on-chain token list (SPEC D19), two slots taken from __gap.
     TokenList tokenList;
+
+    // v1.4.0: house rake (SPEC D21), four slots taken from __gap.
+    HouseRake rake;
     // Reserve slots for future upgrades
-    uint256[28] __gap;
+    uint256[24] __gap;
 }
 
 library LuckyNumberStorageV2Lib {

@@ -9,6 +9,7 @@ import {GuessCoinStorageV2Lib} from "./GuessCoinStorageV2.sol";
 import {IGuessCoinV1} from "./IGuessCoinV1.sol";
 import {Side, RoundStatus, BetOutcome} from "./GuessCoinStorage.sol";
 import {PlayerAccessV2, ACCESS_DENYLIST, ACCESS_ALLOWLIST} from "../PlayerAccessV2.sol";
+import {HouseRakeLib, HouseRakeV2} from "../HouseRakeV2.sol";
 
 contract CoinV2Token is ERC20 {
     mapping(address => bool) public blocked;
@@ -454,6 +455,92 @@ contract GuessCoinV2Test is GuessCoinV2Base {
         assertEq(game.availableLiquidity(address(token)), HOUSE + STAKE);
         assertEq(uint8(game.getBet(betId).outcome), uint8(BetOutcome.Lost));
         assertEq(_claim(betId), 0);
+    }
+
+    // ========== house rake (SPEC D21) ==========
+
+    function _setRake(address t, uint16 bps) internal {
+        vm.prank(owner);
+        game.setRakeBps(t, bps);
+    }
+
+    function test_Rake_OwnerOnlyAndCapped() public {
+        assertEq(game.rakeBps(address(token)), 0);
+        vm.prank(alice);
+        vm.expectRevert(GuessCoinV2Impl.NotOwner.selector);
+        game.setRakeBps(address(token), 500);
+        vm.prank(owner);
+        vm.expectRevert(HouseRakeV2.InvalidRakeBps.selector);
+        game.setRakeBps(address(token), 2_001);
+        vm.prank(owner);
+        vm.expectEmit(address(game));
+        emit HouseRakeV2.RakeBpsUpdated(address(token), 2_000);
+        game.setRakeBps(address(token), 2_000);
+        assertEq(game.rakeBps(address(token)), 2_000);
+        assertEq(game.rakeBps(NATIVE), 0, "per token");
+    }
+
+    // 5% of the net win: 2x becomes 1.95x, written into the bet and its reservation.
+    function test_Rake_WinPaysNet() public {
+        _setRake(address(token), 500);
+        uint256 betId = _bet(alice, 1, Side.Heads, STAKE);
+        uint256 net = STAKE + STAKE * 95 / 100;
+        assertEq(game.getBet(betId).payout, net);
+        assertEq(game.rakeOf(betId), STAKE * 5 / 100);
+        assertEq(game.reservedLiquidity(address(token)), net);
+        _reveal(1, Side.Heads);
+        uint256 before = token.balanceOf(alice);
+        vm.expectEmit(address(game));
+        emit HouseRakeLib.RakeTaken(betId, alice, address(token), STAKE * 5 / 100);
+        _claim(betId);
+        assertEq(token.balanceOf(alice) - before, net);
+        assertEq(game.rakeTotal(address(token)), STAKE * 5 / 100);
+        // The rake stayed with the house: it lost STAKE * 0.95 instead of STAKE.
+        assertEq(game.availableLiquidity(address(token)), HOUSE - STAKE * 95 / 100);
+        _assertSolvent(address(token));
+    }
+
+    function test_Rake_LoserNotCounted() public {
+        _setRake(address(token), 500);
+        uint256 betId = _bet(alice, 1, Side.Heads, STAKE);
+        _reveal(1, Side.Tails);
+        assertEq(_claim(betId), 0);
+        assertEq(game.rakeTotal(address(token)), 0);
+        assertEq(game.availableLiquidity(address(token)), HOUSE + STAKE);
+    }
+
+    // The rate is locked into each bet: changing it later changes neither payout nor rake.
+    function test_Rake_LockedAtBetTime() public {
+        uint256 before0 = _bet(alice, 1, Side.Heads, STAKE);
+        _setRake(address(token), 1_000);
+        uint256 raked = _bet(bob, 1, Side.Heads, STAKE);
+        _setRake(address(token), 0);
+        assertEq(game.getBet(before0).payout, 2 * STAKE);
+        assertEq(game.rakeOf(before0), 0);
+        assertEq(game.getBet(raked).payout, STAKE + STAKE * 9 / 10);
+        assertEq(game.rakeOf(raked), STAKE / 10);
+        _reveal(1, Side.Heads);
+        uint256 a = token.balanceOf(alice);
+        uint256 b = token.balanceOf(bob);
+        _claim(before0);
+        _claim(raked);
+        assertEq(token.balanceOf(alice) - a, 2 * STAKE);
+        assertEq(token.balanceOf(bob) - b, STAKE + STAKE * 9 / 10);
+        assertEq(game.rakeTotal(address(token)), STAKE / 10);
+    }
+
+    // maxBetAmount uses the raked multiplier: that bet fits, and it is tight (the formula rounds
+    // down, by under BPS / (m - BPS) + 1 < 3 units).
+    function test_Rake_MaxBetAmountExact() public {
+        _setRake(address(token), 1_234);
+        uint256 maxAmt = game.maxBetAmount(1, Side.Heads, address(token));
+        assertGt(maxAmt, HOUSE, "raked bets need less house money");
+        token.mint(alice, maxAmt);
+        vm.prank(alice);
+        vm.expectRevert();
+        game.placeBet(1, Side.Heads, address(token), maxAmt + 3);
+        _bet(alice, 1, Side.Heads, maxAmt);
+        _assertSolvent(address(token));
     }
 
     function test_Native_WinAndLose() public {
@@ -1078,6 +1165,8 @@ contract GuessCoinV2InvariantTest is GuessCoinV2Base {
         game.setRoundDuration(40);
         game.setBetCutoff(30);
         game.fundHouse(address(token), 4 * HOUSE);
+        // House rake on the token, none on the native coin (SPEC D21): every invariant holds with both.
+        game.setRakeBps(address(token), 700);
         vm.stopPrank();
         handler = new GuessCoinV2Handler(game, token, [alice, bob, carol]);
         targetContract(address(handler));

@@ -51,46 +51,154 @@
       rpcs: ["https://data-seed-prebsc-1-s1.bnbchain.org:8545", "https://bsc-testnet-rpc.publicnode.com"] },
     31337: { name: "Anvil", symbol: "ETH", rpc: "" },
   };
-  // Which chain an RPC URL serves, asked the way the game page will (a browser fetch, so a node
-  // without CORS fails here too). Cached per URL: { chainId } or { error }.
+  // The operator pages' only direct calls to a node (deploy and admin read and send through the
+  // wallet): which chain an RPC URL serves, asked the way the game page will (a browser fetch, so a
+  // node without CORS fails here too). Cached per URL: { chainId, genesis } (genesis: block 0's
+  // hash, lowercase, or null when the node would not say) or { error }.
   const rpcChecks = new Map();
   function rpcChainId(url) {
     if (!rpcChecks.has(url)) {
       const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 8000);
-      rpcChecks.set(url, fetch(url, { method: "POST", headers: { "content-type": "application/json" }, signal: ctl.signal,
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }) })
-        .then((r) => r.json()).then((j) => (j && j.result ? { chainId: Number(j.result) } : { error: j?.error?.message || "没有回传 chain id" }))
+      const call = (id, method, params) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, signal: ctl.signal,
+        body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) }).then((r) => r.json());
+      rpcChecks.set(url, Promise.all([call(1, "eth_chainId", []), call(2, "eth_getBlockByNumber", ["0x0", false]).catch(() => null)])
+        .then(([j, b]) => (j && j.result ? { chainId: Number(j.result), genesis: hashOf(b?.result) } : { error: j?.error?.message || "没有回传 chain id" }))
         .catch((e) => ({ error: e.name === "AbortError" ? "逾时" : "浏览器连不上（网址错误，或节点不允许跨网域调用）" }))
         .finally(() => clearTimeout(timer)));
     }
     return rpcChecks.get(url);
   }
-  // A problem with rpc for chainId, as one sentence (null when it serves that chain).
-  function rpcProblem(res, chainId) {
+  const hashOf = (b) => (b && typeof b.hash === "string" && /^0x[0-9a-f]{64}$/i.test(b.hash) ? b.hash.toLowerCase() : null);
+  // Block 0's hash as the wallet's node (or the read-only page's RPC) has it, or null: what tells two
+  // chains with the same chain id apart. Asked twice (wallet nodes fail a read now and then); a hash
+  // is cached per provider, a failure is asked again next time.
+  const genesisCache = new WeakMap();
+  function genesisOf(provider) {
+    if (!genesisCache.has(provider)) {
+      const ask = () => provider.send("eth_getBlockByNumber", ["0x0", false]).then(hashOf, () => null);
+      const p = ask().then((h) => h || ask()).then((h) => { if (!h) genesisCache.delete(provider); return h; });
+      genesisCache.set(provider, p);
+    }
+    return genesisCache.get(provider);
+  }
+  // A problem with rpc for chainId, as one sentence (null when it serves that chain). genesis: the
+  // wallet's block 0 hash; when given, the RPC must have the same one (another chain may use the
+  // same id). Without it only the chain id is compared.
+  function rpcProblem(res, chainId, genesis) {
     if (res.error) return `这个 RPC 无法使用：${res.error}。游戏页的游戏钱包也会连不上，请换一个。`;
     if (res.chainId !== Number(chainId)) {
       const c = CHAINS[res.chainId];
       return `这个 RPC 是 chain ${res.chainId}${c ? `（${c.name}）` : ""}，不是 chain ${Number(chainId)}：游戏页会读不到合约。请换成 chain ${Number(chainId)} 的 RPC。`;
     }
+    if (genesis && !res.genesis) return `这个 RPC 读不到创世区块，无法确认它和钱包是同一条链。请换一个。`;
+    if (genesis && res.genesis !== genesis) return `这个 RPC 也是 chain ${Number(chainId)}，但创世区块和钱包的节点不同：是另一条用同一个 chain id 的链，游戏页会读不到合约。请换成钱包这条链的 RPC。`;
     return null;
   }
-  // Shows under an RPC field whether it serves chainId; reruns on every edit (call the returned
-  // function after setting the value from script).
-  function watchRpc(input, chainId, el) {
+  // Shows under an RPC field whether it serves chainId (and, with genesis, the wallet's chain);
+  // reruns on every edit (call the returned function after setting the value from script).
+  // genesis: a hash or a promise of one (genesisOf), or null.
+  function watchRpc(input, chainId, el, genesis) {
     let seq = 0;
     const run = async () => {
       const url = input.value.trim(), my = ++seq;
       if (!/^https?:\/\//.test(url)) { el.textContent = ""; el.className = "hint"; return; }
       el.textContent = "正在确认这个 RPC 是哪条链…"; el.className = "hint";
-      const res = await rpcChainId(url);
+      const [res, ref] = await Promise.all([rpcChainId(url), genesis]);
       if (my !== seq) return;
-      const bad = rpcProblem(res, chainId);
-      el.textContent = bad || `✓ 这个 RPC 是 chain ${Number(chainId)}`;
+      const bad = rpcProblem(res, chainId, ref);
+      el.textContent = bad || `✓ 这个 RPC 是 chain ${Number(chainId)}${ref ? "，和钱包是同一条链" : ""}`;
       el.className = bad ? "banner err" : "hint ok";
     };
     input.addEventListener("input", run);
     run();
     return run;  // for a value set by script (no input event)
+  }
+
+  // ---------- chain name, native symbol, explorer and a public RPC for any chain id ----------
+  // CHAINS first; a chain not in it is looked up on Chainlist (chainid.network, one small file per
+  // chain id). Chainlist is keyed by chain id alone and ids collide: chains of ours share their id
+  // with other chains registered there, and a chain can be relaunched under its old id. So a chain
+  // in CHAINS never asks Chainlist, and a Chainlist entry counts only once one of its RPCs answers
+  // with this chain id and the same block 0 hash as the wallet. Pages put what the operator typed
+  // and what this browser saved before these values.
+  const CHAINLIST_URL = (id) => `https://chainid.network/chains/eip155-${Number(id)}.json`;
+  const META_TTL = 7 * 86400e3; // a verified Chainlist result is reused this long (same block 0 only)
+  // Auto-filled RPCs: https only (the game pages run on https), no http:, wss: or ${API_KEY} templates.
+  const autoRpc = (u) => typeof u === "string" && /^https:\/\/\S+$/i.test(u) && !u.includes("${");
+  const httpsUrl = (u) => (typeof u === "string" && /^https:\/\/\S+$/i.test(u) ? u.replace(/\/?#?$/, "") : undefined);
+  const metas = new Map(); // chain id -> the last chainMeta result on this page
+
+  // The Chainlist entry of a chain id: { name, symbol, explorer, rpcs }, null when Chainlist has no
+  // such chain (404), undefined when it could not be asked (offline, timeout, bad reply).
+  async function chainlistEntry(chainId) {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 6000);
+    try {
+      const r = await fetch(CHAINLIST_URL(chainId), { signal: ctl.signal, cache: "no-cache" });
+      if (r.status === 404) return null;
+      if (!r.ok) return undefined;
+      const j = await r.json();
+      if (!j || Number(j.chainId) !== Number(chainId)) return undefined;
+      return { name: typeof j.name === "string" ? j.name : undefined, symbol: typeof j.nativeCurrency?.symbol === "string" ? j.nativeCurrency.symbol : undefined,
+        explorer: (Array.isArray(j.explorers) ? j.explorers : []).map((e) => httpsUrl(e?.url)).find(Boolean),
+        rpcs: (Array.isArray(j.rpc) ? j.rpc : []).map((u) => (typeof u === "string" ? u : u?.url)).filter(autoRpc) };
+    } catch { return undefined; } finally { clearTimeout(timer); }
+  }
+  // The first URL (in order) that serves chainId with block 0 = genesis; tried together, at most 8.
+  async function firstSameChain(urls, chainId, genesis) {
+    const list = [...new Set(urls.filter(autoRpc))].slice(0, 8);
+    const res = await Promise.all(list.map((u) => rpcChainId(u)));
+    return list.find((u, i) => !rpcProblem(res[i], chainId, genesis)) || null;
+  }
+  // { name, symbol, explorer, rpc, from, listed } for chainId; each value may be undefined.
+  //   from: "builtin" (CHAINS), "chainlist" (verified as above) or null (nothing known).
+  //   listed: for a chain not in CHAINS, true / false = Chainlist has / has no entry, null = could not ask.
+  //   rpc: a checked https RPC, or null. genesis: the wallet's block 0 hash (genesisOf); without it
+  //   no Chainlist entry can be verified, and a built-in RPC is checked by chain id only.
+  async function chainMeta(chainId, { genesis = null } = {}) {
+    const id = Number(chainId), c = CHAINS[id];
+    let m;
+    if (c) {
+      m = { name: c.name, symbol: c.symbol, explorer: c.explorer, rpc: await firstSameChain([c.rpc, ...(c.rpcs || [])].filter(Boolean), id, genesis), from: "builtin", listed: undefined };
+    } else {
+      const key = `gameops_chainmeta:${id}`, saved = lsGet(key, null);
+      // Reuse a recent verified result for the same chain while its RPC still checks out.
+      if (genesis && saved && saved.genesis === genesis && Date.now() - saved.at < META_TTL && (await firstSameChain([saved.rpc], id, genesis)))
+        m = { name: saved.name, symbol: saved.symbol, explorer: saved.explorer, rpc: saved.rpc, from: "chainlist", listed: true };
+      else {
+        const e = await chainlistEntry(id);
+        const rpc = e && genesis ? await firstSameChain(e.rpcs, id, genesis) : null;
+        if (rpc) {
+          m = { name: e.name, symbol: e.symbol, explorer: e.explorer, rpc, from: "chainlist", listed: true };
+          lsSet(key, { genesis, name: e.name, symbol: e.symbol, explorer: e.explorer, rpc, at: Date.now() });
+        } else m = { rpc: null, from: null, listed: e === undefined ? null : !!e };
+      }
+    }
+    metas.set(id, m);
+    return m;
+  }
+  // Fills the RPC field and the display fields (chain name, native symbol, explorer) that are still
+  // empty when chainMeta answers, and says under the RPC field when nothing usable was found. Nothing
+  // is saved here (deploy.html saves only what is typed; config.html saves the config it produces).
+  //   fields: { rpc, name, symbol, explorer } inputs; el: where to say what happened.
+  //   Resolves to the chainMeta result after the fields are set.
+  async function fillChainFields(chainId, provider, fields, el) {
+    const empty = (i) => i && !i.value.trim();
+    const want = empty(fields.rpc);
+    if (want) { el.textContent = "正在查这条链的公开 RPC…"; el.className = "hint"; }
+    const m = await chainMeta(chainId, { genesis: await genesisOf(provider) });
+    for (const [k, v] of [["name", m.name], ["symbol", m.symbol], ["explorer", m.explorer]]) if (v && empty(fields[k])) fields[k].value = v;
+    el.textContent = ""; el.className = "hint";
+    if (m.rpc && empty(fields.rpc)) {
+      fields.rpc.value = m.rpc;
+      el.textContent = m.from === "chainlist" ? `已从 Chainlist 带入，并确认和钱包是同一条链。` : "";
+      el.className = "hint ok";
+    } else if (want && !m.rpc && m.from !== "builtin") {
+      el.textContent = m.listed === false ? "这条链不在 Chainlist，请填节点服务商给的 https 网址与币名。"
+        : m.listed ? "Chainlist 上这个 chain id 的 RPC 都连不上，或是另一条用同一个 chain id 的链，请填节点服务商给的 https 网址与币名。"
+        : "查不到 Chainlist（网络问题），请填节点服务商给的 https 网址与币名。";
+      el.className = "banner warn";
+    }
+    return m;
   }
   // The public-RPC choices under an RPC field: clicking one fills the input (and fires input);
   // Chainlist lists the rest for any chain id (pick one whose browser access works).
@@ -144,6 +252,15 @@
     "function tokenList() view returns (address[])",
     "event TokenAllowed(address indexed token, bool allowed)",
   ];
+  // House rake (SPEC D21, every V2 impl from the release after D20 / D19); reverts on older impls.
+  // Rate in basis points of the player's net win, per token; MAX_RAKE_BPS = 2000 (20%).
+  const RAKE_ABI = [
+    "function setRakeBps(address token, uint16 bps)",
+    "function rakeBps(address token) view returns (uint16)",
+    "function rakeTotal(address token) view returns (uint256)",
+    "event RakeBpsUpdated(address indexed token, uint16 bps)",
+  ];
+  const MAX_RAKE_BPS = 2000;
   // Player access lists (SPEC D17, every V2 impl from v1.1.0, the fruit machine v1.3.0);
   // accessMode reverts on older impls. List ids: 1 = denylist, 2 = allowlist.
   const ACCESS_ABI = [
@@ -255,7 +372,7 @@
     "EntropyUnavailable()", "GameAlreadyPaused()", "GameNotPaused()", "GamePaused()", "HandsNotDealt()", "InsufficientLiquidity(uint256,uint256)",
     "InvalidAmount()", "InvalidBet()", "InvalidBetCutoff()", "InvalidBetLimits()", "InvalidChoice()", "InvalidCommitment()", "InvalidDeadline()",
     "InvalidDice()", "InvalidDuration()", "InvalidImplementation()", "InvalidJoinWindow()", "InvalidMaxPlayerActiveRounds()", "InvalidMinStake()",
-    "InvalidMultiplier()", "InvalidOwner()", "InvalidPick()", "InvalidRecipient()", "InvalidRevealWindow()", "InvalidSeedHash()", "InvalidSide()", "InvalidTile()",
+    "InvalidMultiplier()", "InvalidRakeBps()", "InvalidExtension()", "InvalidOwner()", "InvalidPick()", "InvalidRecipient()", "InvalidRevealWindow()", "InvalidSeedHash()", "InvalidSide()", "InvalidTile()",
     "InvalidValue()", "JoinDeadlinePassed()", "MinStakeNotSet(address)", "NativeTransferFailed()", "NoBets()", "NotCreator()", "NothingToWithdraw()",
     "NotInitialized()", "NotLocked()", "NotOperator()", "NotOwner()", "NotPlayer()", "OperatorRoundsDisabled()", "Reentrancy()",
     "RevealDeadlinePassed()", "RevealTooEarly()", "RoundNotExpired()", "RoundNotFound()", "RoundNotOpen()", "RoundNotReady()",
@@ -288,6 +405,8 @@
     InvalidJoinWindow: "加入期限超出允许范围（1 秒～7 天）。",
     InvalidMaxPlayerActiveRounds: "每人同时进行局数必须在 1～100。",
     InvalidMultiplier: "赔率超出允许范围。",
+    InvalidRakeBps: "抽水比例超出允许范围（最高 20%）。",
+    InvalidExtension: "extension 合约不符。",
     InvalidMaxStake: "单局上限不能低于最低押注（0 = 不限）。",
     StakeAboveMaximum: "押注超过单局上限。",
     InvalidActionWindow: "行动期限必须是 1～600 秒。",
@@ -320,7 +439,9 @@
   const gameByKind = (k) => GAMES.find((g) => g.kind === Number(k));
   const SHOW_ALL = new URLSearchParams(location.search).get("all") === "1";
   const OFFERED = GAMES.filter((g) => !g.hold || SHOW_ALL);
-  const nativeSymbol = (chainId) => CHAINS[chainId]?.symbol || "原生币";
+  // The native coin's symbol: what the operator typed on deploy.html (saved per chain), CHAINS,
+  // then this page's chainMeta result.
+  const nativeSymbol = (chainId) => lsGet(`gameops_display:${Number(chainId)}`, {})?.nativeSymbol || CHAINS[chainId]?.symbol || metas.get(Number(chainId))?.symbol || "原生币";
 
   function errMsg(e) {
     if (e?.code === "ACTION_REJECTED" || e?.code === 4001 || e?.info?.error?.code === 4001) return "已在钱包取消。";
@@ -356,12 +477,67 @@
 
   // Which bundled impl a runtime code is, or null.
   async function implNameOf(provider, address) {
-    const bc = await loadBytecode();
     const code = await provider.getCode(address);
     if (code === "0x") return { name: null, empty: true };
-    const h = ethers.keccak256(code);
-    const name = Object.keys(bc.contracts).find((n) => n !== "GameFactory" && bc.contracts[n].runtimeHash === h) || null;
-    return { name, empty: false };
+    return { name: await bundledNameOf(provider, code), empty: false };
+  }
+
+  // Name of the bundled contract (not GameFactory) this runtime code is, or null: the exact
+  // code, or for an impl with an extension (SPEC D20) the code apart from its immutable,
+  // which must hold the address of the bundled extension's code (extensionAt).
+  async function bundledNameOf(provider, code) {
+    const bc = await loadBytecode(), h = ethers.keccak256(code);
+    const exact = Object.keys(bc.contracts).find((n) => n !== "GameFactory" && bc.contracts[n].runtimeHash === h);
+    if (exact) return exact;
+    for (const n of Object.keys(bc.contracts)) if (bc.contracts[n].extension && (await extensionAt(provider, code, n))) return n;
+    return null;
+  }
+
+  // The extension an impl's code points at, when that code is the bundled impl `name` apart
+  // from the immutable and the extension's code is the bundled one; else null. Every
+  // immutable reference of these impls is the extension address (GameExtensionHost).
+  async function extensionAt(provider, code, name) {
+    const bc = await loadBytecode(), want = bc.contracts[name];
+    if (!want?.extension || !want.immutables?.length) return null;
+    const got = ethers.getBytes(code), ref = ethers.getBytes(want.runtime);
+    if (got.length !== ref.length) return null;
+    const spliced = new Uint8Array(ref);
+    for (const [start, len] of want.immutables) spliced.set(got.subarray(start, start + len), start);
+    if (ethers.hexlify(spliced) !== ethers.hexlify(got)) return null;
+    const words = want.immutables.map(([start, len]) => ethers.hexlify(got.subarray(start, start + len)));
+    if (words.some((w) => w !== words[0])) return null;
+    const ext = ethers.getAddress(ethers.dataSlice(words[0], 12));
+    return (await codeHash(provider, ext)) === bc.contracts[want.extension].runtimeHash ? ext : null;
+  }
+
+  // Whether the contract at address is the bundled `name` (see bundledNameOf).
+  async function isBundled(provider, address, name) {
+    if (!address || !ethers.isAddress(address)) return false;
+    const want = (await loadBytecode()).contracts[name];
+    if ((await codeHash(provider, address)) === want.runtimeHash) return true;
+    if (!want.extension) return false;
+    const code = await provider.getCode(address);
+    return code !== "0x" && !!(await extensionAt(provider, code, name));
+  }
+
+  // Address of the bundled extension `name` on the chain, or null: this browser's record, then
+  // the known impls list (extensions are listed there too).
+  async function findExtension(provider, chainId, name) {
+    const want = (await loadBytecode()).contracts[name];
+    const saved = lsGet(implKey(chainId, want.runtimeHash), null);
+    for (const a of [saved, ...(KNOWN_IMPLS[chainId] || [])]) {
+      if (a && ethers.isAddress(a) && (await codeHash(provider, a)) === want.runtimeHash) return ethers.getAddress(a);
+    }
+    return null;
+  }
+
+  // Creation data of a bundled impl: with an extension (SPEC D20) its constructor takes the
+  // extension's address.
+  async function implCreationData(name, extension) {
+    const want = (await loadBytecode()).contracts[name];
+    if (!want.extension) return want.bytecode;
+    if (!extension) throw new Error(`${name} 需要先部署 extension（${want.extension}）`);
+    return ethers.concat([want.bytecode, ethers.AbiCoder.defaultAbiCoder().encode(["address"], [extension])]);
   }
 
   // Runtime code without its CBOR metadata tail (the last 2 bytes are its length). The tail
@@ -416,7 +592,7 @@
   }
   async function findImpl(provider, chainId, game, factories = []) {
     const bc = await loadBytecode(), want = bc.contracts[game.impl];
-    const ok = async (a) => !!a && ethers.isAddress(a) && (await codeHash(provider, a)) === want.runtimeHash;
+    const ok = (a) => isBundled(provider, a, game.impl);
     const saved = lsGet(implKey(chainId, want.runtimeHash), null);
     if (await ok(saved)) return saved;
     for (const a of KNOWN_IMPLS[chainId] || []) if (await ok(a)) { rememberImpl(chainId, game, a, want); return ethers.getAddress(a); }
@@ -451,7 +627,7 @@
     const code = await provider.getCode(address);
     if (code === "0x") return { empty: true };
     const hash = ethers.keccak256(code);
-    const bundledName = Object.keys(bc.contracts).find((n) => n !== "GameFactory" && bc.contracts[n].runtimeHash === hash);
+    const bundledName = await bundledNameOf(provider, code);
     try {
       const v = await new ethers.Contract(address, VERSION_ABI, provider).version();
       const game = GAME_BY_HASH[v.game] || null;
@@ -592,6 +768,19 @@
     return rc;
   }
 
+  // Address a contract-creation receipt deployed to. Some wallets / chain RPCs leave the
+  // receipt's contractAddress empty, so fall back to CREATE(from, nonce) of the transaction;
+  // a transaction with a recipient was not a deployment (the wallet rewrote it), so say so.
+  async function deployedAddress(provider, rc) {
+    if (rc?.contractAddress) return ethers.getAddress(rc.contractAddress);
+    const tx = await provider.getTransaction(rc.hash);
+    if (!tx) throw new Error("找不到部署交易 " + rc.hash);
+    if (tx.to) throw new Error(`钱包把部署交易送成了一般转账（to ${tx.to}），没有部署出合约；请换一个支援部署合约的钱包`);
+    const addr = ethers.getCreateAddress({ from: tx.from, nonce: tx.nonce });
+    if ((await provider.getCode(addr)) === "0x") throw new Error(`部署交易已确认，但 ${addr} 上没有合约`);
+    return addr;
+  }
+
   // A bounded integer as a slider plus a number box kept in sync (the number box carries the
   // id / data-* the page reads). Ranges wider than 1000x use a log scale so small values stay reachable.
   const RNG_STEPS = 1000;
@@ -618,12 +807,12 @@
   });
 
   window.GameOps = {
-    NATIVE, GAMES, OFFERED, CHAINS, rpcPicks, rpcChainId, rpcProblem, watchRpc, KNOWN_FACTORIES, OLDER_FACTORIES, BATTLE_LIMITS, DRAW_LIMITS, BLACKJACK_LIMITS,
-    FACTORY_ABI, ROUTER_ABI, COMMON_ABI, ACCESS_ABI, ACCESS_DENYLIST, ACCESS_ALLOWLIST, BATTLE_ABI, DRAW_ABI, BLACKJACK_ABI, FRUIT_ABI, ZJH_ABI, FRUIT_MAX_MULTIPLIER, ABI_BY_TYPE, ODDS_ABI, ERC20_ABI, ERR_IFACE,
+    NATIVE, GAMES, OFFERED, CHAINS, rpcPicks, rpcChainId, rpcProblem, watchRpc, genesisOf, chainMeta, fillChainFields, KNOWN_FACTORIES, OLDER_FACTORIES, BATTLE_LIMITS, DRAW_LIMITS, BLACKJACK_LIMITS,
+    FACTORY_ABI, ROUTER_ABI, COMMON_ABI, ACCESS_ABI, RAKE_ABI, MAX_RAKE_BPS, ACCESS_DENYLIST, ACCESS_ALLOWLIST, BATTLE_ABI, DRAW_ABI, BLACKJACK_ABI, FRUIT_ABI, ZJH_ABI, FRUIT_MAX_MULTIPLIER, ABI_BY_TYPE, ODDS_ABI, ERC20_ABI, ERR_IFACE,
     lsGet, lsSet, esc, short, gameByKey, gameByKind, nativeSymbol, errMsg,
-    loadBytecode, implNameOf, verifyFactory, findImpl, implKey, detectGame, tokenInfo, fmt, parseAmount,
+    loadBytecode, implNameOf, verifyFactory, findImpl, findExtension, implCreationData, isBundled, implKey, detectGame, tokenInfo, fmt, parseAmount,
     gameById, cmpSemver, describeImpl, releasesOf, latestRelease, releasesBetween, routerChecksUpgrades,
-    connectWallet, hashWindow, sendAndWait, rangeHtml,
+    connectWallet, hashWindow, sendAndWait, deployedAddress, rangeHtml,
     get scriptSrc() { return SCRIPT_SRC; },
   };
 })();

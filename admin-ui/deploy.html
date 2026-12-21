@@ -72,12 +72,13 @@
 
     <section class="card">
       <h2><span class="step">4</span>自架游戏页用的公开 RPC 与显示名称</h2>
-      <label class="field">游戏页的游戏钱包经由这个 RPC 送出开奖、领奖交易（浏览器要能跨网域调用）。只用来产生 config.json，不影响部署。
+      <label class="field">游戏页的游戏钱包经由这个 RPC 送出开奖、领奖交易（浏览器要能跨网域调用）。部署页只用它确认 chain id，并写进 config.json；部署时的读取和交易都只透过钱包。
         <input type="text" class="mono" id="rpcInput" placeholder="https://…" />
         <div id="rpcPicks" class="hint rpcpicks"></div>
+        <div id="chainMetaInfo" class="hint"></div>
         <div id="rpcCheck" class="hint"></div>
       </label>
-      <div class="hint" style="margin:12px 0 6px">游戏页显示用（选填，不影响合约）：页面不认识这条链时，没填会显示成 ETH。</div>
+      <div class="hint" style="margin:12px 0 6px">游戏页显示用（不影响合约）：依所选的链自动带入，可以修改；页面不认识这条链时，空白会显示成 ETH。</div>
       <div class="row">
         <label class="field grow">链名称<input type="text" id="chainNameInput" placeholder="例如 My Chain" /></label>
         <label class="field grow">原生币符号<input type="text" id="nativeSymbolInput" placeholder="例如 ETH" /></label>
@@ -156,22 +157,24 @@ async function connect() {
   } catch (e) { return toast(G.errMsg(e), true); }
   $("connectBtn").classList.add("hidden");
   $("acctPill").textContent = short(st.w.account); $("acctPill").classList.remove("hidden");
-  const chain = G.CHAINS[st.w.chainId];
-  $("netPill").textContent = chain ? chain.name : "chain " + st.w.chainId; $("netPill").classList.remove("hidden");
   $("needWallet").classList.add("hidden"); $("main").classList.remove("hidden");
-  $("chainInfo").textContent = chain ? `${chain.name}，chain id ${st.w.chainId}，原生币 ${chain.symbol}` : `chain id ${st.w.chainId}`;
-  $("rpcInput").value = G.lsGet(`gameops_rpc:${st.w.chainId}`, "") || chain?.rpc || "";
-  G.rpcPicks($("rpcPicks"), st.w.chainId, $("rpcInput"));
-  G.watchRpc($("rpcInput"), st.w.chainId, $("rpcCheck"));
+  // RPC and display fields: what this browser saved (typed before), else the chain's values
+  // (G.fillChainFields: the page's chain list, else Chainlist checked against the wallet's chain).
+  $("rpcInput").value = G.lsGet(`gameops_rpc:${st.w.chainId}`, "");
   {
-    const c = G.CHAINS[st.w.chainId], saved = G.lsGet(`gameops_display:${st.w.chainId}`, {});
-    if (c) { $("chainNameInput").placeholder = c.name; $("nativeSymbolInput").placeholder = c.symbol; if (c.explorer) $("explorerInput").placeholder = c.explorer; }
+    const saved = G.lsGet(`gameops_display:${st.w.chainId}`, {});
     $("chainNameInput").value = saved.chainName || ""; $("nativeSymbolInput").value = saved.nativeSymbol || ""; $("explorerInput").value = saved.explorerUrl || "";
   }
-  st.impls = {};
+  G.rpcPicks($("rpcPicks"), st.w.chainId, $("rpcInput"));
+  const rpcRun = G.watchRpc($("rpcInput"), st.w.chainId, $("rpcCheck"), G.genesisOf(st.w.provider));
+  showChain();
+  st.impls = {}; st.exts = {};
   st.tokens = [{ address: NATIVE, info: await G.tokenInfo(st.w.provider, st.w.chainId, NATIVE), enabled: true }];
+  G.fillChainFields(st.w.chainId, st.w.provider, { rpc: $("rpcInput"), name: $("chainNameInput"), symbol: $("nativeSymbolInput"), explorer: $("explorerInput") }, $("chainMetaInfo"))
+    .then(() => { rpcRun(); showChain(); }, (e) => console.warn("fillChainFields", e));
   try { st.bc = await G.loadBytecode(); } catch (e) { toast(G.errMsg(e), true); }
   renderGames(); renderTokens(); renderGameParams();
+  st.shown = true;
   loadHashInfo();
   await findFactory();
   await findImpls();
@@ -181,7 +184,7 @@ async function connect() {
 }
 
 async function loadHashInfo() {
-  // 钱包的节点偶尔回 ethers 看不懂的错误（could not coalesce error），读失败就改用上面填的公开 RPC 再试。
+  // 部署页的读取和交易都只走钱包。钱包的节点偶尔回 ethers 看不懂的错误（could not coalesce error），读失败再试一次。
   const read = async p => {
     const [win, latest] = await Promise.all([G.hashWindow(p), p.getBlock("latest")]);
     let mins = "";
@@ -194,18 +197,10 @@ async function loadHashInfo() {
     return `区块 hash 可回查 ${win} 个区块${win === 8191 ? "（EIP-2935）" : ""}${mins}。开奖类锁定后要在这段时间内开奖，否则该局流局、全部判输。`;
   };
   let err;
-  for (const mk of [() => st.w.provider, () => st.w.provider, publicProvider]) {
-    const p = mk();
-    if (!p) continue;
-    try { $("hashInfo").textContent = await read(p); return; } catch (e) { err = e; }
+  for (let i = 0; i < 2; i++) {
+    try { $("hashInfo").textContent = await read(st.w.provider); return; } catch (e) { err = e; }
   }
-  $("hashInfo").textContent = "暂时读不到（钱包的节点和公开 RPC 都没有回应，重新整理页面再试）：" + G.errMsg(err);
-}
-
-function publicProvider() {
-  const url = $("rpcInput").value.trim();
-  if (!/^https?:\/\//.test(url)) return null;
-  return new ethers.JsonRpcProvider(url, Number(st.w.chainId), { staticNetwork: true });
+  $("hashInfo").textContent = "读取失败：" + G.errMsg(err);
 }
 
 // ===================== factory =====================
@@ -247,11 +242,15 @@ function useFactory(address) {
 // has it (found through this or earlier factories' GameDeployed events), else deploy it first.
 async function findImpls() {
   const factories = [st.factory?.address, ...(G.OLDER_FACTORIES[st.w.chainId] || [])].filter(Boolean);
-  await Promise.all(GAMES.map(async (g) => { st.impls[g.key] = await G.findImpl(st.w.provider, st.w.chainId, g, factories).catch(() => null); }));
+  await Promise.all(GAMES.map(async (g) => {
+    st.impls[g.key] = await G.findImpl(st.w.provider, st.w.chainId, g, factories).catch(() => null);
+    const ext = st.bc?.contracts[g.impl]?.extension;
+    if (ext && !st.impls[g.key]) st.exts[ext] = await G.findExtension(st.w.provider, st.w.chainId, ext).catch(() => null);
+  }));
   const found = G.OFFERED.filter((g) => st.impls[g.key]);
   $("implInfo").innerHTML = found.length
-    ? `已部署 ${found.length} 款：${found.map((g) => esc(g.name)).join("、")}${found.length < G.OFFERED.length ? `。其余部署时会先部署（每款 1 笔交易）。` : "。"}`
-    : `第一次部署：用到的每款游戏合约会先上链一次（每款 1 笔交易），之后同一版可以重用。`;
+    ? `已部署 ${found.length} 款：${found.map((g) => esc(g.name)).join("、")}${found.length < G.OFFERED.length ? `。其余部署时会先部署（每款 1 笔交易，有 extension 的再加 1 笔）。` : "。"}`
+    : `第一次部署：用到的每款游戏合约会先上链一次（每款 1 笔交易，有 extension 的再加 1 笔），之后同一版可以重用。`;
   renderGames(); renderPlan();
 }
 
@@ -378,13 +377,27 @@ $("gamePanes").onclick = (e) => {
   renderGameParams(); renderPlan();
   toast("已套用到其他已选游戏");
 };
-$("rpcInput").oninput = () => { G.lsSet(`gameops_rpc:${st.w.chainId}`, $("rpcInput").value.trim()); };
+$("rpcInput").oninput = () => { G.lsSet(`gameops_rpc:${st.w.chainId}`, $("rpcInput").value.trim()); $("chainMetaInfo").textContent = ""; $("chainMetaInfo").className = "hint"; };
 // Display fields of the generated config (blank = the page's chain list, else nothing).
 function displayFields() {
   const v = (id) => $(id).value.trim() || undefined;
   return { chainName: v("chainNameInput"), nativeSymbol: v("nativeSymbolInput"), explorerUrl: /^https?:\/\//.test($("explorerInput").value.trim()) ? v("explorerInput") : undefined };
 }
-for (const id of ["chainNameInput", "nativeSymbolInput", "explorerInput"]) $(id).oninput = () => G.lsSet(`gameops_display:${st.w.chainId}`, displayFields());
+// Only the field typed in is saved (auto-filled values are looked up again next time).
+for (const [id, k] of [["chainNameInput", "chainName"], ["nativeSymbolInput", "nativeSymbol"], ["explorerInput", "explorerUrl"]]) $(id).oninput = () => {
+  G.lsSet(`gameops_display:${st.w.chainId}`, { ...G.lsGet(`gameops_display:${st.w.chainId}`, {}), [k]: displayFields()[k] });
+  if (k !== "explorerUrl") showChain();
+};
+// The chain's name and native symbol where the page shows them: the fields above, else the
+// page's chain list / Chainlist (G.nativeSymbol). The native token is renamed in place.
+function showChain() {
+  const id = st.w.chainId, name = $("chainNameInput").value.trim() || G.CHAINS[id]?.name;
+  const sym = $("nativeSymbolInput").value.trim() || G.nativeSymbol(id);
+  $("netPill").textContent = name || "chain " + id; $("netPill").classList.remove("hidden");
+  $("chainInfo").textContent = name ? `${name}，chain id ${id}，原生币 ${sym}` : `chain id ${id}，原生币 ${sym}`;
+  const native = st.tokens?.find((t) => t.address === NATIVE);
+  if (native && native.info.symbol !== sym) { native.info = { ...native.info, symbol: sym }; if (st.shown) { renderTokens(); renderGameParams(); renderPlan(); } }
+}
 
 // ===================== plan =====================
 
@@ -469,7 +482,12 @@ function stepsFor(cfg, needFactory) {
   if (needFactory) steps.push({ id: "factory", label: "部署 GameFactory" });
   for (const k of cfg.games) {
     const g = G.gameByKey(k);
-    if (!st.impls[k]) steps.push({ id: "impl:" + g.impl, label: `部署 ${g.name} 游戏合约 v${st.bc?.contracts[g.impl].version || "?"}（${g.impl}）` });
+    if (!st.impls[k]) {
+      // An impl with an extension (SPEC D20) needs its extension deployed first.
+      const ext = st.bc?.contracts[g.impl]?.extension;
+      if (ext && !st.exts[ext]) steps.push({ id: "ext:" + ext, label: `部署 ${g.name} 游戏合约的 extension（${ext}）` });
+      steps.push({ id: "impl:" + g.impl, label: `部署 ${g.name} 游戏合约 v${st.bc?.contracts[g.impl].version || "?"}（${g.impl}）` });
+    }
     steps.push({ id: "game:" + k, label: `部署并设置 ${g.name}` });
     for (const t of cfg.tokens.filter((t) => t.address !== NATIVE && fundOf(cfg, k, t) > 0n)) {
       steps.push({ id: `approve:${k}:${t.address}`, label: `授权 ${g.name} 动用 ${t.symbol}` });
@@ -480,7 +498,7 @@ function stepsFor(cfg, needFactory) {
 }
 
 function setupNote(steps) {
-  const f = steps.some((s) => s.id === "factory"), n = steps.filter((s) => s.id.startsWith("impl:")).length;
+  const f = steps.some((s) => s.id === "factory"), n = steps.filter((s) => s.id.startsWith("impl:") || s.id.startsWith("ext:")).length;
   const parts = [f && "首次部署 GameFactory 1 笔", n && `部署游戏合约 ${n} 笔`].filter(Boolean);
   return parts.length ? `（含${parts.join("、")}）` : "";
 }
@@ -596,22 +614,33 @@ async function txOrResume(s, send) {
 async function runStep(j, s) {
   const [kind, a, b] = s.id.split(":");
   const signer = st.w.signer, p = st.w.provider;
-  const bc = (kind === "impl" || kind === "factory") ? await G.loadBytecode() : null;
-  if (kind === "impl") {
+  const bc = (kind === "impl" || kind === "ext" || kind === "factory") ? await G.loadBytecode() : null;
+  if (kind === "ext") {
+    j.exts = j.exts || {};
+    if (j.exts[a]) { s.result = j.exts[a]; return; }
+    const found = await G.findExtension(p, st.w.chainId, a);
+    const addr = found || await G.deployedAddress(p, await txOrResume(s, () => signer.sendTransaction({ data: bc.contracts[a].bytecode })));
+    if (!(await G.isBundled(p, addr, a))) throw new Error(`部署出来的 ${a} code 不符`);
+    j.exts[a] = addr; s.result = addr; st.exts[a] = addr;
+    G.lsSet(G.implKey(st.w.chainId, bc.contracts[a].runtimeHash), addr);
+  } else if (kind === "impl") {
     if (j.impls[a]) { s.result = j.impls[a]; return; }
-    const rc = await txOrResume(s, () => signer.sendTransaction({ data: bc.contracts[a].bytecode }));
-    const got = await G.implNameOf(p, rc.contractAddress);
+    const ext = bc.contracts[a].extension;
+    const extAddr = ext ? (j.exts?.[ext] || st.exts[ext] || await G.findExtension(p, st.w.chainId, ext)) : null;
+    const data = await G.implCreationData(a, extAddr);
+    const addr = await G.deployedAddress(p, await txOrResume(s, () => signer.sendTransaction({ data })));
+    const got = await G.implNameOf(p, addr);
     if (got.name !== a) throw new Error(`部署出来的 ${a} code 不符`);
-    j.impls[a] = rc.contractAddress; s.result = rc.contractAddress;
+    j.impls[a] = addr; s.result = addr;
     const g = GAMES.find((x) => x.impl === a);
-    G.lsSet(G.implKey(st.w.chainId, bc.contracts[a].runtimeHash), rc.contractAddress);
-    st.impls[g.key] = rc.contractAddress;
+    G.lsSet(G.implKey(st.w.chainId, bc.contracts[a].runtimeHash), addr);
+    st.impls[g.key] = addr;
   } else if (kind === "factory") {
-    const rc = await txOrResume(s, () => signer.sendTransaction({ data: bc.contracts.GameFactory.bytecode }));
-    const v = await G.verifyFactory(p, rc.contractAddress);
+    const addr = await G.deployedAddress(p, await txOrResume(s, () => signer.sendTransaction({ data: bc.contracts.GameFactory.bytecode })));
+    const v = await G.verifyFactory(p, addr);
     if (!v.ok) throw new Error("新部署的 factory 验证失败：" + v.reason);
-    j.factory = rc.contractAddress; s.result = rc.contractAddress;
-    useFactory(rc.contractAddress);
+    j.factory = addr; s.result = addr;
+    useFactory(addr);
   } else if (kind === "game") {
     const g = G.gameByKey(a);
     // Only the bundled release goes behind the router (the factory itself checks the game only).

@@ -8,6 +8,7 @@ import {NineAndHalfV2Impl} from "./NineAndHalfV2Impl.sol";
 import {INineAndHalfV1} from "./INineAndHalfV1.sol";
 import {Choice, RoundStatus, Outcome} from "./NineAndHalfStorage.sol";
 import {PlayerAccessV2, ACCESS_DENYLIST, ACCESS_ALLOWLIST} from "../PlayerAccessV2.sol";
+import {HouseRakeLib, HouseRakeV2} from "../HouseRakeV2.sol";
 
 contract NAHV2Token is ERC20 {
     mapping(address => bool) public blocked;
@@ -595,6 +596,155 @@ contract NineAndHalfV2Test is NAHV2Base {
         vm.stopPrank();
     }
 
+    // ========== house rake (SPEC D21) ==========
+
+    function _setRake(address t, uint16 bps) internal {
+        vm.prank(owner);
+        game.setRakeBps(t, bps);
+    }
+
+    function test_Rake_OwnerOnlyAndCapped() public {
+        assertEq(game.rakeBps(address(token)), 0);
+        vm.prank(alice);
+        vm.expectRevert(NineAndHalfV2Impl.NotOwner.selector);
+        game.setRakeBps(address(token), 500);
+        vm.prank(owner);
+        vm.expectRevert(HouseRakeV2.InvalidRakeBps.selector);
+        game.setRakeBps(address(token), 2_001);
+        vm.prank(owner);
+        vm.expectEmit(address(game));
+        emit HouseRakeV2.RakeBpsUpdated(address(token), 2_000);
+        game.setRakeBps(address(token), 2_000);
+        assertEq(game.rakeBps(address(token)), 2_000);
+        assertEq(game.rakeBps(NATIVE), 0, "per token");
+    }
+
+    // A 1x win: the net win is STAKE (the deposit comes back unraked); 10% of it stays with the house.
+    function test_Rake_CreatorWins1xPaysNet() public {
+        _setRake(address(token), 1_000);
+        (uint256 id, bytes32 seed) = _rigged(alice, CREATOR_WINS_1X, E);
+        assertEq(game.rakeBpsOf(id), 1_000);
+        _nextBlock(E);
+        uint256 rake = STAKE / 10;
+        uint256 net = DEPOSIT + STAKE - rake;
+        uint256 before = token.balanceOf(alice);
+        vm.expectEmit(true, true, true, true, address(router));
+        emit HouseRakeLib.RakeTaken(id, alice, address(token), rake);
+        vm.expectEmit(true, true, true, true, address(router));
+        emit INineAndHalfV1.RoundSettled(id, Choice.Play, net);
+        vm.expectEmit(true, true, true, true, address(router));
+        emit INineAndHalfV1.Payout(id, alice, address(token), net);
+        game.reveal(id, Choice.Play, seed);
+        assertEq(token.balanceOf(alice) - before, net);
+        (Outcome o,, uint256 payout) = game.getRoundResult(id, alice);
+        assertEq(uint8(o), uint8(Outcome.Won));
+        assertEq(payout, net);
+        (,, payout) = game.getRoundResult(id, house);
+        assertEq(payout, DEPOSIT - STAKE, "rake not in the house payout");
+        assertEq(game.rakeOf(id), rake);
+        assertEq(game.rakeTotal(address(token)), rake);
+        assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS - STAKE + rake);
+        assertEq(token.balanceOf(address(router)), HOUSE_FUNDS - STAKE + rake);
+    }
+
+    // A winning 9.5 pays 2x: the net win is 2 * STAKE, raked as such.
+    function test_Rake_CreatorWins2xPaysNet() public {
+        _setRake(address(token), 1_000);
+        (uint256 id, bytes32 seed) = _rigged(alice, CREATOR_WINS_2X, E);
+        _nextBlock(E);
+        uint256 rake = 2 * STAKE / 10;
+        uint256 before = token.balanceOf(alice);
+        vm.expectEmit(true, true, true, true, address(router));
+        emit HouseRakeLib.RakeTaken(id, alice, address(token), rake);
+        game.reveal(id, Choice.Play, seed);
+        assertEq(token.balanceOf(alice) - before, 2 * DEPOSIT - rake);
+        (,, uint256 payout) = game.getRoundResult(id, alice);
+        assertEq(payout, 2 * DEPOSIT - rake);
+        (,, payout) = game.getRoundResult(id, house);
+        assertEq(payout, 0);
+        assertEq(game.rakeOf(id), rake);
+        assertEq(game.rakeTotal(address(token)), rake);
+        assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS - DEPOSIT + rake);
+        assertEq(token.balanceOf(address(router)), HOUSE_FUNDS - DEPOSIT + rake);
+    }
+
+    // A winner whose push fails gets the net parked in pendingWithdrawal.
+    function test_Rake_DeferredPayoutIsNet() public {
+        _setRake(address(token), 1_000);
+        (uint256 id, bytes32 seed) = _rigged(alice, CREATOR_WINS_1X, E);
+        _nextBlock(E);
+        token.setBlocked(alice, true);
+        game.reveal(id, Choice.Play, seed);
+        assertEq(game.pendingWithdrawal(address(token), alice), DEPOSIT + STAKE - STAKE / 10);
+        assertEq(
+            token.balanceOf(address(router)),
+            game.availableLiquidity(address(token)) + game.pendingWithdrawal(address(token), alice)
+        );
+    }
+
+    // Losing creators (house 1x, house 9.5, tie) and timeouts are never raked.
+    function test_Rake_HouseWinsNotRaked() public {
+        _setRake(address(token), 2_000);
+        uint256[3] memory kinds = [HOUSE_WINS_1X, HOUSE_WINS_2X, TIE];
+        uint256[3] memory ids;
+        bytes32[3] memory seeds;
+        for (uint256 i = 0; i < 3; i++) {
+            (ids[i], seeds[i]) = _rigged(alice, kinds[i], E);
+        }
+        (uint256 expired,) = _create(bob, STAKE);
+        _nextBlock(E);
+        uint256 before = token.balanceOf(alice);
+        for (uint256 i = 0; i < 3; i++) {
+            game.reveal(ids[i], Choice.Play, seeds[i]);
+            assertEq(game.rakeOf(ids[i]), 0);
+        }
+        // Back to alice: DEPOSIT - STAKE twice (1x and tie), nothing for the house's 9.5.
+        assertEq(token.balanceOf(alice) - before, 2 * (DEPOSIT - STAKE));
+        vm.warp(block.timestamp + game.revealWindow() + 1);
+        game.settleExpired(expired);
+        assertEq(game.rakeOf(expired), 0);
+        assertEq(game.rakeTotal(address(token)), 0);
+        assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS + 2 * STAKE + DEPOSIT + DEPOSIT);
+    }
+
+    // The rate is locked in createRound: changing it before settlement changes nothing.
+    function test_Rake_LockedAtCreate() public {
+        (uint256 free, bytes32 s0) = _rigged(alice, CREATOR_WINS_1X, E);
+        _setRake(address(token), 1_000);
+        (uint256 raked, bytes32 s1) = _rigged(bob, CREATOR_WINS_1X, E);
+        _setRake(address(token), 0);
+        assertEq(game.rakeBpsOf(free), 0);
+        assertEq(game.rakeBpsOf(raked), 1_000);
+        _nextBlock(E);
+        _setRake(address(token), 2_000);
+        uint256 a = token.balanceOf(alice);
+        uint256 b = token.balanceOf(bob);
+        game.reveal(free, Choice.Play, s0);
+        game.reveal(raked, Choice.Play, s1);
+        assertEq(token.balanceOf(alice) - a, DEPOSIT + STAKE);
+        assertEq(token.balanceOf(bob) - b, DEPOSIT + STAKE - STAKE / 10);
+        assertEq(game.rakeOf(free), 0);
+        assertEq(game.rakeOf(raked), STAKE / 10);
+        assertEq(game.rakeTotal(address(token)), STAKE / 10);
+    }
+
+    function test_Rake_Native() public {
+        _setRake(NATIVE, 2_000);
+        uint256 id = game.roundCount() + 1;
+        bytes32 seed = _findSeed(CREATOR_WINS_1X, E, id);
+        bytes32 c = game.computeCommitment(alice, Choice.Play, seed);
+        vm.prank(alice);
+        game.createRound{value: 2 * NATIVE_STAKE}(NATIVE, NATIVE_STAKE, uint64(block.timestamp + 1 hours), c);
+        _nextBlock(E);
+        uint256 before = alice.balance;
+        game.reveal(id, Choice.Play, seed);
+        uint256 rake = NATIVE_STAKE / 5;
+        assertEq(alice.balance - before, 3 * NATIVE_STAKE - rake);
+        assertEq(game.rakeTotal(NATIVE), rake);
+        assertEq(game.availableLiquidity(NATIVE), HOUSE_NATIVE - NATIVE_STAKE + rake);
+        assertEq(address(router).balance, game.availableLiquidity(NATIVE));
+    }
+
     function test_Native_HouseLoses1x() public {
         uint256 id = game.roundCount() + 1;
         bytes32 seed = _findSeed(CREATOR_WINS_1X, E, id);
@@ -884,6 +1034,9 @@ contract NineAndHalfV2InvariantTest is NAHV2Base {
         actors[0] = alice;
         actors[1] = bob;
         actors[2] = carol;
+        // House rake on the token, none on the native coin (SPEC D21): every invariant holds with both.
+        vm.prank(owner);
+        game.setRakeBps(address(token), 700);
         handler = new NAHV2Handler(game, token, owner, actors);
         targetContract(address(handler));
     }
@@ -953,6 +1106,7 @@ contract NineAndHalfV2InvariantTest is NAHV2Base {
         assertEq(deposit, 2 * v.amount);
         assertEq(v.players[1], house);
         assertEq(game.getRoundCommitment(id, house), game.HOUSE_COMMITMENT());
+        assertEq(game.rakeBpsOf(id), v.token == NATIVE ? 0 : 700);
         assertEq(_createBlockOf(id), handler.createBlockOf(id));
         (Outcome po, Choice pc, uint256 pp) = game.getRoundResult(id, v.creator);
         (Outcome ho, Choice hc, uint256 hp) = game.getRoundResult(id, house);
@@ -966,9 +1120,17 @@ contract NineAndHalfV2InvariantTest is NAHV2Base {
             assertEq(uint8(po), uint8(Outcome.Lost));
             assertEq(pp, 0);
         }
-        assertEq(pp + hp, 2 * deposit);
+        uint256 rake = _checkRake(id, po, deposit, pp);
+        assertEq(pp + rake + hp, 2 * deposit);
         if (pc != Choice.None) _checkHands(id);
-        return (v.token, int256(hp) - int256(deposit));
+        return (v.token, int256(hp + rake) - int256(deposit));
+    }
+
+    // Only a creator win is raked (SPEC D21); the rake stays with the house.
+    function _checkRake(uint256 id, Outcome po, uint256 deposit, uint256 pp) internal view returns (uint256 rake) {
+        rake = game.rakeOf(id);
+        if (po != Outcome.Won) assertEq(rake, 0);
+        assertEq(rake, HouseRakeLib.cut(game.rakeBpsOf(id), deposit, pp + rake));
     }
 
     function _checkHands(uint256 id) internal view {

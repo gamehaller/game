@@ -7,6 +7,7 @@ import {GameRouterV2} from "../GameRouterV2.sol";
 import {NiuniuV2Impl} from "./NiuniuV2Impl.sol";
 import {NnStatus, NnOutcome} from "./NiuniuStorageV2.sol";
 import {PlayerAccessV2, ACCESS_DENYLIST, ACCESS_ALLOWLIST} from "../PlayerAccessV2.sol";
+import {HouseRakeLib, HouseRakeV2} from "../HouseRakeV2.sol";
 
 contract NNToken is ERC20 {
     mapping(address => bool) public blocked;
@@ -356,7 +357,7 @@ contract NiuniuV2Test is Test {
     function test_Version() public view {
         (bytes32 g, uint16 ma, uint16 mi, uint16 pa) = game.version();
         assertEq(g, keccak256("game.niuniu"));
-        assertEq(abi.encode(ma, mi, pa), abi.encode(uint16(1), uint16(2), uint16(0)));
+        assertEq(abi.encode(ma, mi, pa), abi.encode(uint16(1), uint16(3), uint16(0)));
     }
 
     function test_Create_LocksDepositsAndWaitsForBlock() public {
@@ -624,5 +625,115 @@ contract NiuniuV2Test is Test {
         }
         assertEq(token.balanceOf(address(router)), game.availableLiquidity(address(token)));
         assertEq(token.balanceOf(alice) + token.balanceOf(bob) + game.availableLiquidity(address(token)), 2 * FUNDS + HOUSE_FUNDS);
+    }
+
+    // ---------- house rake (SPEC D21) ----------
+
+    function _setRake(address t, uint16 bps) internal {
+        vm.prank(owner);
+        game.setRakeBps(t, bps);
+    }
+
+    function test_Rake_OwnerOnlyAndCapped() public {
+        assertEq(game.rakeBps(address(token)), 0);
+        vm.prank(alice);
+        vm.expectRevert(NiuniuV2Impl.NotOwner.selector);
+        game.setRakeBps(address(token), 500);
+        vm.prank(owner);
+        vm.expectRevert(HouseRakeV2.InvalidRakeBps.selector);
+        game.setRakeBps(address(token), 2_001);
+        vm.prank(owner);
+        vm.expectEmit(address(game));
+        emit HouseRakeV2.RakeBpsUpdated(address(token), 2_000);
+        game.setRakeBps(address(token), 2_000);
+        assertEq(game.rakeBps(address(token)), 2_000);
+        assertEq(game.rakeBps(NATIVE), 0, "per token");
+    }
+
+    // Bull-bull pays 5 base bets on top of the deposit: only those are raked, not the deposit.
+    function test_Rake_HighMultiplierWinRakedAboveDeposit() public {
+        _setRake(address(token), 1_000);
+        uint256 id = _create(alice);
+        assertEq(game.rakeBpsOf(id), 1_000);
+        _mine(id, _entropy(id, NnOutcome.Win, 5));
+        _ledger();
+        uint256 rake = 5 * STAKE * 1_000 / 10_000;
+        uint256 net = DEPOSIT + 5 * STAKE - rake;
+        assertEq(game.getTable(id).payout, net, "preview");
+        uint256 before = token.balanceOf(alice);
+        vm.expectEmit(address(game));
+        emit HouseRakeLib.RakeTaken(id, alice, address(token), rake);
+        vm.expectEmit(address(game));
+        emit NiuniuV2Impl.RoundSettled(id, alice, NnOutcome.Win, net);
+        game.settle(id);
+        assertEq(token.balanceOf(alice) - before, net);
+        assertEq(game.getRound(id).payout, net);
+        assertEq(game.getTable(id).payout, net);
+        assertEq(game.rakeOf(id), rake);
+        assertEq(game.rakeTotal(address(token)), rake);
+        assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS - 5 * STAKE + rake);
+        _ledger();
+    }
+
+    // A loss to a 1x banker still returns 4 base bets, more than the base bet but less than
+    // the deposit: not a win, not raked.
+    function test_Rake_LossNotRaked() public {
+        _setRake(address(token), 2_000);
+        uint256 id = _create(alice);
+        bytes32 h;
+        for (uint256 i = 0;; i++) {
+            h = keccak256(abi.encode("lose1", i));
+            (NnOutcome o, uint256 pay) = _refPayout(h, id, 1);
+            if (o == NnOutcome.Lose && pay == 4) break;
+        }
+        _mine(id, h);
+        uint256 before = token.balanceOf(alice);
+        game.settle(id);
+        assertEq(token.balanceOf(alice) - before, DEPOSIT - STAKE);
+        assertEq(game.rakeOf(id), 0);
+        assertEq(game.rakeTotal(address(token)), 0);
+        assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS + STAKE);
+        _ledger();
+    }
+
+    function test_Rake_LockedAtRoundOpen() public {
+        _setRake(address(token), 700);
+        uint256 a = _create(alice);
+        _setRake(address(token), 0);
+        _mine(a, _entropy(a, NnOutcome.Win, 1));
+        uint256 gross = game.getTable(a).player.multiplier * STAKE;
+        uint256 before = token.balanceOf(alice);
+        game.settle(a);
+        assertEq(game.rakeBpsOf(a), 700);
+        assertEq(token.balanceOf(alice) - before, DEPOSIT + gross - gross * 7 / 100);
+
+        uint256 b = _create(bob);
+        _setRake(address(token), 2_000);
+        _mine(b, _entropy(b, NnOutcome.Win, 1));
+        uint256 gross2 = game.getTable(b).player.multiplier * STAKE;
+        before = token.balanceOf(bob);
+        game.settle(b);
+        assertEq(game.rakeBpsOf(b), 0);
+        assertEq(game.rakeOf(b), 0);
+        assertEq(token.balanceOf(bob) - before, DEPOSIT + gross2);
+        assertEq(game.rakeTotal(address(token)), gross * 7 / 100);
+        _ledger();
+    }
+
+    function testFuzz_Rake_SettleMatchesPage(bytes32 h, uint16 bps) public {
+        vm.assume(h != bytes32(0));
+        bps = uint16(bound(bps, 0, 2_000));
+        _setRake(address(token), bps);
+        uint256 id = _create(alice);
+        _mine(id, h);
+        (, uint256 pay) = _refPayout(h, id, STAKE);
+        uint256 rake = pay > DEPOSIT ? (pay - DEPOSIT) * bps / 10_000 : 0;
+        assertEq(game.getTable(id).payout, pay - rake, "preview");
+        uint256 before = token.balanceOf(alice);
+        game.settle(id);
+        assertEq(token.balanceOf(alice) - before, pay - rake);
+        assertEq(game.rakeOf(id), rake);
+        assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS + DEPOSIT - (pay - rake));
+        _ledger();
     }
 }

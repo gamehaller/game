@@ -5,15 +5,18 @@ import "forge-std/Test.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {GameRouterV2} from "../GameRouterV2.sol";
 import {SicBoV2Impl} from "./SicBoV2Impl.sol";
+import {SicBoV2Ext} from "./SicBoV2Ext.sol";
+import {SicBoV2Common} from "./SicBoV2Common.sol";
 import {SicBoStorageV2Lib} from "./SicBoStorageV2.sol";
-import {ISicBoV1} from "./ISicBoV1.sol";
+import {ISicBoV1Types} from "./ISicBoV1.sol";
 import {BetKind, RoundStatus, BetOutcome} from "./SicBoStorage.sol";
 import {PlayerAccessV2, ACCESS_DENYLIST, ACCESS_ALLOWLIST} from "../PlayerAccessV2.sol";
+import {HouseRakeLib, HouseRakeV2} from "../HouseRakeV2.sol";
 
 // A batch of one bet.
-function oneBet(BetKind kind, uint256 amount) pure returns (ISicBoV1.BetSpec[] memory specs) {
-    specs = new ISicBoV1.BetSpec[](1);
-    specs[0] = ISicBoV1.BetSpec({kind: kind, number: 0, amount: amount});
+function oneBet(BetKind kind, uint256 amount) pure returns (ISicBoV1Types.BetSpec[] memory specs) {
+    specs = new ISicBoV1Types.BetSpec[](1);
+    specs[0] = ISicBoV1Types.BetSpec({kind: kind, number: 0, amount: amount});
 }
 
 contract SicBoV2Token is ERC20 {
@@ -70,6 +73,8 @@ contract SicBoV2Reenterer {
 
 // Exposes per-round reservations for the I5 invariant (test only; ABI checks use the real impl).
 contract SicBoV2Harness is SicBoV2Impl {
+    constructor(address extension_) SicBoV2Impl(extension_) {}
+
     function roundReserved(uint256 id, address token) external view returns (uint256) {
         return SicBoStorageV2Lib.get().rounds[id].totals[token].reserved;
     }
@@ -79,6 +84,12 @@ contract SicBoV2Harness is SicBoV2Impl {
     }
 }
 
+// The router's whole ABI (impl + extension, SPEC D20) as one type for the tests; never deployed.
+abstract contract SicBoV2Game is SicBoV2Harness, SicBoV2Ext {
+    // Both halves check the owner (the extension for HouseRakeV2); only for the compiler.
+    function _checkOwner() internal view override(SicBoV2Impl, SicBoV2Ext) {}
+}
+
 // Foundry cheatcode missing from the pinned forge-std Vm interface.
 interface SicBoV2VmEvmVersion {
     function setEvmVersion(string calldata evm) external;
@@ -86,7 +97,7 @@ interface SicBoV2VmEvmVersion {
 
 abstract contract SicBoV2Base is Test {
     GameRouterV2 public router;
-    SicBoV2Harness public game;
+    SicBoV2Game public game;
     SicBoV2Token public token;
 
     address public owner = address(0x1);
@@ -103,9 +114,9 @@ abstract contract SicBoV2Base is Test {
     address constant HISTORY = 0x0000F90827F1C53a10cb7A02335B175320002935;
 
     function _deploy() internal {
-        SicBoV2Harness impl = new SicBoV2Harness();
+        SicBoV2Harness impl = new SicBoV2Harness(address(new SicBoV2Ext()));
         router = new GameRouterV2(address(impl), owner);
-        game = SicBoV2Harness(payable(address(router)));
+        game = SicBoV2Game(payable(address(router)));
         game.initialize();
 
         token = new SicBoV2Token();
@@ -166,7 +177,7 @@ contract SicBoV2Test is SicBoV2Base {
 
     // Locks (at betDeadline if earlier) and mines the next block with hash(lockBlock) = e.
     function _lock(uint256 id, bytes32 e) internal {
-        ISicBoV1.RoundView memory r = game.getRound(id);
+        ISicBoV1Types.RoundView memory r = game.getRound(id);
         if (r.lockBlock == 0) {
             if (block.timestamp < r.betDeadline) vm.warp(r.betDeadline);
             game.lock(id);
@@ -212,9 +223,9 @@ contract SicBoV2Test is SicBoV2Base {
         assertFalse(d || a);
         assertTrue(game.canPlay(alice));
         vm.startPrank(alice);
-        vm.expectRevert(SicBoV2Impl.NotOwner.selector);
+        vm.expectRevert(SicBoV2Common.NotOwner.selector);
         game.setAccessMode(true, true);
-        vm.expectRevert(SicBoV2Impl.NotOwner.selector);
+        vm.expectRevert(SicBoV2Common.NotOwner.selector);
         game.setAccessList(ACCESS_ALLOWLIST, new address[](1), true);
         vm.stopPrank();
     }
@@ -259,7 +270,7 @@ contract SicBoV2Test is SicBoV2Base {
         assertEq(game.betCutoff(), 15 seconds);
         assertEq(game.roundDuration(), 5 minutes);
         assertEq(game.roundCount(), 0);
-        vm.expectRevert(SicBoV2Impl.AlreadyInitialized.selector);
+        vm.expectRevert(SicBoV2Common.AlreadyInitialized.selector);
         game.initialize();
     }
 
@@ -268,9 +279,9 @@ contract SicBoV2Test is SicBoV2Base {
         game.setOperator(alice, true);
         assertTrue(game.isOperator(alice));
         vm.prank(alice);
-        vm.expectRevert(SicBoV2Impl.OperatorRoundsDisabled.selector);
+        vm.expectRevert(SicBoV2Common.OperatorRoundsDisabled.selector);
         game.openRound(keccak256("seed"));
-        vm.expectRevert(SicBoV2Impl.OperatorRoundsDisabled.selector);
+        vm.expectRevert(SicBoV2Common.OperatorRoundsDisabled.selector);
         game.openRound(0);
         assertEq(game.roundCount(), 0);
     }
@@ -278,7 +289,7 @@ contract SicBoV2Test is SicBoV2Base {
     // ========== virtual round / opening ==========
 
     function test_VirtualRound_SlidesAndIsNotStored() public {
-        (ISicBoV1.RoundView memory r, bool open) = game.getCurrentRound();
+        (ISicBoV1Types.RoundView memory r, bool open) = game.getCurrentRound();
         assertTrue(open);
         assertEq(r.id, 1);
         assertEq(uint8(r.status), uint8(RoundStatus.Open));
@@ -289,13 +300,13 @@ contract SicBoV2Test is SicBoV2Base {
         assertEq(r.betCount, 0);
 
         vm.warp(block.timestamp + 100);
-        (ISicBoV1.RoundView memory r2,) = game.getCurrentRound();
+        (ISicBoV1Types.RoundView memory r2,) = game.getCurrentRound();
         assertEq(r2.id, 1);
         assertEq(r2.revealTime, r.revealTime + 100);
 
-        vm.expectRevert(SicBoV2Impl.RoundNotFound.selector);
+        vm.expectRevert(SicBoV2Common.RoundNotFound.selector);
         game.getRound(1);
-        vm.expectRevert(SicBoV2Impl.RoundNotFound.selector);
+        vm.expectRevert(SicBoV2Common.RoundNotFound.selector);
         game.getRoundBetIds(1);
         // The empty round's limit: 2x pays out 1x of house money.
         assertEq(game.maxBetAmount(1, BetKind.Big, 0, address(token)), HOUSE);
@@ -305,16 +316,16 @@ contract SicBoV2Test is SicBoV2Base {
     function test_FirstBet_OpensRound() public {
         uint64 t = uint64(block.timestamp);
         vm.expectEmit(address(game));
-        emit ISicBoV1.RoundOpened(1, bytes32(0), t + 285, t + 300, t + 300 + 5 minutes);
+        emit ISicBoV1Types.RoundOpened(1, bytes32(0), t + 285, t + 300, t + 300 + 5 minutes);
         uint256 betId = _bet(alice, 1, BetKind.Big, STAKE);
         assertEq(betId, 1);
         assertEq(game.roundCount(), 1);
-        ISicBoV1.RoundView memory r = game.getRound(1);
+        ISicBoV1Types.RoundView memory r = game.getRound(1);
         assertEq(uint8(r.status), uint8(RoundStatus.Open));
         assertEq(r.betCount, 1);
         assertEq(r.seedHash, 0);
         assertEq(r.betDeadline, t + 285);
-        (ISicBoV1.RoundView memory cur, bool open) = game.getCurrentRound();
+        (ISicBoV1Types.RoundView memory cur, bool open) = game.getCurrentRound();
         assertTrue(open);
         assertEq(cur.id, 1);
         assertEq(cur.betCount, 1);
@@ -332,32 +343,32 @@ contract SicBoV2Test is SicBoV2Base {
     }
 
     function test_WrongId_Reverts() public {
-        vm.expectRevert(SicBoV2Impl.RoundNotFound.selector);
+        vm.expectRevert(SicBoV2Common.RoundNotFound.selector);
         _bet(alice, 0, BetKind.Big, STAKE);
-        vm.expectRevert(SicBoV2Impl.RoundNotFound.selector);
+        vm.expectRevert(SicBoV2Common.RoundNotFound.selector);
         _bet(alice, 2, BetKind.Big, STAKE);
 
         _bet(alice, 1, BetKind.Big, STAKE);
         // Round 1 takes bets: nextRoundId + 1 does not open another.
-        vm.expectRevert(SicBoV2Impl.RoundNotFound.selector);
+        vm.expectRevert(SicBoV2Common.RoundNotFound.selector);
         _bet(bob, 2, BetKind.Big, STAKE);
 
         vm.warp(game.getRound(1).betDeadline);
-        vm.expectRevert(SicBoV2Impl.BettingClosed.selector);
+        vm.expectRevert(SicBoV2Common.BettingClosed.selector);
         _bet(bob, 1, BetKind.Big, STAKE);
-        vm.expectRevert(SicBoV2Impl.RoundNotFound.selector);
+        vm.expectRevert(SicBoV2Common.RoundNotFound.selector);
         _bet(bob, 3, BetKind.Big, STAKE);
         _bet(bob, 2, BetKind.Big, STAKE);
         assertEq(game.roundCount(), 2);
     }
 
     function test_InvalidBetRevertsWithoutOpening() public {
-        vm.expectRevert(SicBoV2Impl.InvalidBet.selector);
+        vm.expectRevert(SicBoV2Common.InvalidBet.selector);
         _bet(alice, 1, BetKind.None, STAKE);
-        vm.expectRevert(abi.encodeWithSelector(SicBoV2Impl.TokenNotAllowed.selector, address(0xdead)));
+        vm.expectRevert(abi.encodeWithSelector(SicBoV2Common.TokenNotAllowed.selector, address(0xdead)));
         vm.prank(alice);
         game.placeBets(1, address(0xdead), oneBet(BetKind.Big, STAKE));
-        vm.expectRevert(SicBoV2Impl.InvalidAmount.selector);
+        vm.expectRevert(SicBoV2Common.InvalidAmount.selector);
         _bet(alice, 1, BetKind.Big, 0);
         assertEq(game.roundCount(), 0);
     }
@@ -379,15 +390,15 @@ contract SicBoV2Test is SicBoV2Base {
 
     function test_Lock_NoDeadline() public {
         _bet(alice, 1, BetKind.Big, STAKE);
-        vm.expectRevert(SicBoV2Impl.BettingStillOpen.selector);
+        vm.expectRevert(SicBoV2Common.BettingStillOpen.selector);
         game.lock(1);
-        vm.expectRevert(SicBoV2Impl.RoundNotFound.selector);
+        vm.expectRevert(SicBoV2Common.RoundNotFound.selector);
         game.lock(2);
         vm.warp(game.getRound(1).revealDeadline + 30 days);
         vm.expectEmit(address(game));
-        emit ISicBoV1.RoundLocked(1, block.number);
+        emit ISicBoV1Types.RoundLocked(1, block.number);
         game.lock(1);
-        vm.expectRevert(SicBoV2Impl.AlreadyLocked.selector);
+        vm.expectRevert(SicBoV2Common.AlreadyLocked.selector);
         game.lock(1);
         // revealDeadline long gone: still revealed normally.
         vm.roll(block.number + 1);
@@ -398,21 +409,21 @@ contract SicBoV2Test is SicBoV2Base {
     function test_Reveal_Rules() public {
         _bet(alice, 1, BetKind.Big, STAKE);
         vm.warp(game.getRound(1).revealTime);
-        vm.expectRevert(SicBoV2Impl.NotLocked.selector);
+        vm.expectRevert(SicBoV2Common.NotLocked.selector);
         game.reveal(1, 0);
         game.lock(1);
         // Same block as the lock: its hash does not exist yet, not a forfeit.
-        vm.expectRevert(SicBoV2Impl.EntropyUnavailable.selector);
+        vm.expectRevert(SicBoV2Common.EntropyUnavailable.selector);
         game.reveal(1, 0);
-        vm.expectRevert(SicBoV2Impl.RoundNotExpired.selector);
+        vm.expectRevert(SicBoV2Common.RoundNotExpired.selector);
         game.expireRound(1);
         vm.roll(block.number + 1);
         game.reveal(1, 0);
-        vm.expectRevert(SicBoV2Impl.RoundNotOpen.selector);
+        vm.expectRevert(SicBoV2Common.RoundNotOpen.selector);
         game.reveal(1, 0);
-        vm.expectRevert(SicBoV2Impl.RoundNotOpen.selector);
+        vm.expectRevert(SicBoV2Common.RoundNotOpen.selector);
         game.lock(1);
-        vm.expectRevert(SicBoV2Impl.RoundNotFound.selector);
+        vm.expectRevert(SicBoV2Common.RoundNotFound.selector);
         game.reveal(2, 0);
     }
 
@@ -423,7 +434,7 @@ contract SicBoV2Test is SicBoV2Base {
         vm.warp(game.getRound(1).betDeadline);
         game.lock(1);
         vm.roll(block.number + 1);
-        vm.expectRevert(SicBoV2Impl.RevealTooEarly.selector);
+        vm.expectRevert(SicBoV2Common.RevealTooEarly.selector);
         game.reveal(1, 0);
     }
 
@@ -435,9 +446,9 @@ contract SicBoV2Test is SicBoV2Base {
         vm.warp(game.getRound(1).revealTime);
         vm.expectEmit(address(game));
         uint8[3] memory dice = game.computeDice(0, e);
-        emit ISicBoV1.RoundRevealed(1, bytes32(0), e, dice);
+        emit ISicBoV1Types.RoundRevealed(1, bytes32(0), e, dice);
         game.reveal(1, keccak256("anything"));
-        ISicBoV1.RoundView memory r = game.getRound(1);
+        ISicBoV1Types.RoundView memory r = game.getRound(1);
         assertEq(uint8(r.status), uint8(RoundStatus.Revealed));
         assertEq(r.seed, 0);
         assertEq(r.entropy, e);
@@ -449,7 +460,7 @@ contract SicBoV2Test is SicBoV2Base {
         uint256 betId = _bet(alice, 1, BetKind.Big, STAKE);
         _reveal(1, BetKind.Big);
         assertEq(game.reservedLiquidity(address(token)), 2 * STAKE);
-        ISicBoV1.BetView memory b = game.getBet(betId);
+        ISicBoV1Types.BetView memory b = game.getBet(betId);
         assertEq(uint8(b.outcome), uint8(BetOutcome.Won));
         assertTrue(b.claimable);
         assertEq(b.claimAmount, 2 * STAKE);
@@ -472,6 +483,112 @@ contract SicBoV2Test is SicBoV2Base {
         assertEq(_claim(betId), 0);
     }
 
+    // ========== house rake (SPEC D21) ==========
+
+    function _setRake(address t, uint16 bps) internal {
+        vm.prank(owner);
+        game.setRakeBps(t, bps);
+    }
+
+    function test_Rake_OwnerOnlyAndCapped() public {
+        assertEq(game.rakeBps(address(token)), 0);
+        vm.prank(alice);
+        vm.expectRevert(SicBoV2Common.NotOwner.selector);
+        game.setRakeBps(address(token), 500);
+        vm.prank(owner);
+        vm.expectRevert(HouseRakeV2.InvalidRakeBps.selector);
+        game.setRakeBps(address(token), 2_001);
+        vm.prank(owner);
+        vm.expectEmit(address(game));
+        emit HouseRakeV2.RakeBpsUpdated(address(token), 2_000);
+        game.setRakeBps(address(token), 2_000);
+        assertEq(game.rakeBps(address(token)), 2_000);
+        assertEq(game.rakeBps(NATIVE), 0, "per token");
+    }
+
+    // 5% of the net win: 2x becomes 1.95x, written into the bet and its reservation.
+    function test_Rake_WinPaysNet() public {
+        _setRake(address(token), 500);
+        uint256 betId = _bet(alice, 1, BetKind.Big, STAKE);
+        uint256 net = STAKE + STAKE * 95 / 100;
+        assertEq(game.getBet(betId).payout, net);
+        assertEq(game.rakeOf(betId), STAKE * 5 / 100);
+        assertEq(game.reservedLiquidity(address(token)), net);
+        _reveal(1, BetKind.Big);
+        uint256 before = token.balanceOf(alice);
+        vm.expectEmit(address(game));
+        emit HouseRakeLib.RakeTaken(betId, alice, address(token), STAKE * 5 / 100);
+        _claim(betId);
+        assertEq(token.balanceOf(alice) - before, net);
+        assertEq(game.rakeTotal(address(token)), STAKE * 5 / 100);
+        // The rake stayed with the house: it lost STAKE * 0.95 instead of STAKE.
+        assertEq(game.availableLiquidity(address(token)), HOUSE - STAKE * 95 / 100);
+        _assertSolvent(address(token));
+    }
+
+    // Each bet of a batch is raked at its own type's multiplier; the hedged worst case uses
+    // the raked payouts.
+    function test_Rake_BatchPerType() public {
+        _setRake(address(token), 1_000);
+        ISicBoV1Types.BetSpec[] memory specs = new ISicBoV1Types.BetSpec[](2);
+        specs[0] = ISicBoV1Types.BetSpec({kind: BetKind.Big, number: 0, amount: STAKE});
+        specs[1] = ISicBoV1Types.BetSpec({kind: BetKind.Small, number: 0, amount: STAKE / 2});
+        vm.prank(alice);
+        uint256[] memory ids = game.placeBets(1, address(token), specs);
+        assertEq(game.rakeOf(ids[0]), STAKE / 10);
+        assertEq(game.rakeOf(ids[1]), STAKE / 20);
+        // Big and Small never win together: the worst case is Big's raked payout.
+        assertEq(game.reservedLiquidity(address(token)), STAKE + STAKE * 9 / 10);
+        _reveal(1, BetKind.Big);
+        assertEq(game.claim(ids), 1);
+        assertEq(game.rakeTotal(address(token)), STAKE / 10);
+        _assertSolvent(address(token));
+    }
+
+    function test_Rake_LoserNotCounted() public {
+        _setRake(address(token), 500);
+        uint256 betId = _bet(alice, 1, BetKind.Big, STAKE);
+        _reveal(1, BetKind.Small);
+        assertEq(_claim(betId), 0);
+        assertEq(game.rakeTotal(address(token)), 0);
+        assertEq(game.availableLiquidity(address(token)), HOUSE + STAKE);
+    }
+
+    // The rate is locked into each bet: changing it later changes neither payout nor rake.
+    function test_Rake_LockedAtBetTime() public {
+        uint256 before0 = _bet(alice, 1, BetKind.Big, STAKE);
+        _setRake(address(token), 1_000);
+        uint256 raked = _bet(bob, 1, BetKind.Big, STAKE);
+        _setRake(address(token), 0);
+        assertEq(game.getBet(before0).payout, 2 * STAKE);
+        assertEq(game.rakeOf(before0), 0);
+        assertEq(game.getBet(raked).payout, STAKE + STAKE * 9 / 10);
+        assertEq(game.rakeOf(raked), STAKE / 10);
+        _reveal(1, BetKind.Big);
+        uint256 a = token.balanceOf(alice);
+        uint256 b = token.balanceOf(bob);
+        _claim(before0);
+        _claim(raked);
+        assertEq(token.balanceOf(alice) - a, 2 * STAKE);
+        assertEq(token.balanceOf(bob) - b, STAKE + STAKE * 9 / 10);
+        assertEq(game.rakeTotal(address(token)), STAKE / 10);
+    }
+
+    // maxBetAmount uses the raked multiplier and stays exact: that bet fits, one unit more does not.
+    function test_Rake_MaxBetAmountExact() public {
+        _setRake(address(token), 1_234);
+        _bet(bob, 1, BetKind.Big, STAKE);
+        uint256 m = HouseRakeLib.netMultiplier(game.multiplierBps(BetKind.AnyTriple, 0), 1_234);
+        uint256 maxAmt = game.maxBetAmount(1, BetKind.AnyTriple, 0, address(token));
+        assertGt(maxAmt, (HOUSE + STAKE) * 10_000 / (game.multiplierBps(BetKind.AnyTriple, 0) - 10_000));
+        assertEq(maxAmt, ((HOUSE + STAKE + 1) * 10_000 - 1) / (m - 10_000));
+        vm.prank(alice);
+        vm.expectRevert();
+        game.placeBets(1, address(token), oneBet(BetKind.AnyTriple, maxAmt + 1));
+        _bet(alice, 1, BetKind.AnyTriple, maxAmt);
+        _assertSolvent(address(token));
+    }
+
     function test_Native_WinAndLose() public {
         uint256 win = _betNative(alice, 1, BetKind.Big, 1 ether);
         uint256 lose = _betNative(bob, 1, BetKind.Small, 1 ether);
@@ -489,19 +606,19 @@ contract SicBoV2Test is SicBoV2Base {
     // ========== forfeit (hash no longer readable) ==========
 
     function _assertForfeited(uint256 id, uint256[] memory betIds) internal {
-        ISicBoV1.RoundView memory r = game.getRound(id);
+        ISicBoV1Types.RoundView memory r = game.getRound(id);
         assertEq(uint8(r.status), uint8(RoundStatus.Revealed));
         assertEq(r.entropy, 0);
         assertTrue(_diceEq(r.dice, [uint8(0), 0, 0]));
         assertEq(r.owedBets, 0);
         for (uint256 i = 0; i < betIds.length; i++) {
-            ISicBoV1.BetView memory b = game.getBet(betIds[i]);
+            ISicBoV1Types.BetView memory b = game.getBet(betIds[i]);
             assertEq(uint8(b.outcome), uint8(BetOutcome.Lost));
             assertFalse(b.claimable);
             assertEq(b.claimAmount, 0);
         }
         assertEq(game.claim(betIds), 0);
-        ISicBoV1.RoundView[] memory recent = game.getRecentResults(1);
+        ISicBoV1Types.RoundView[] memory recent = game.getRecentResults(1);
         assertEq(recent[0].id, id);
         assertEq(recent[0].entropy, 0);
     }
@@ -509,12 +626,12 @@ contract SicBoV2Test is SicBoV2Base {
     // The forfeited round's dice are 0, which would classify as a triple of total 0 (its
     // sum code is AnyTriple's): every bet type, AnyTriple included, must still lose.
     function test_Forfeit_EveryKindLoses() public {
-        ISicBoV1.BetSpec[] memory specs = new ISicBoV1.BetSpec[](10);
+        ISicBoV1Types.BetSpec[] memory specs = new ISicBoV1Types.BetSpec[](10);
         for (uint8 k = 1; k <= 8; k++) {
-            specs[k - 1] = ISicBoV1.BetSpec({kind: BetKind(k), number: 0, amount: 1e6});
+            specs[k - 1] = ISicBoV1Types.BetSpec({kind: BetKind(k), number: 0, amount: 1e6});
         }
-        specs[8] = ISicBoV1.BetSpec({kind: BetKind.Sum, number: 3, amount: 1e6});
-        specs[9] = ISicBoV1.BetSpec({kind: BetKind.Sum, number: 18, amount: 1e6});
+        specs[8] = ISicBoV1Types.BetSpec({kind: BetKind.Sum, number: 3, amount: 1e6});
+        specs[9] = ISicBoV1Types.BetSpec({kind: BetKind.Sum, number: 18, amount: 1e6});
         vm.prank(alice);
         uint256[] memory ids = game.placeBets(1, address(token), specs);
         vm.warp(game.getRound(1).revealTime);
@@ -538,8 +655,8 @@ contract SicBoV2Test is SicBoV2Base {
 
     function test_PlaceBets_EmptyBatch() public {
         vm.prank(alice);
-        vm.expectRevert(SicBoV2Impl.NoBets.selector);
-        game.placeBets(1, address(token), new ISicBoV1.BetSpec[](0));
+        vm.expectRevert(SicBoV2Common.NoBets.selector);
+        game.placeBets(1, address(token), new ISicBoV1Types.BetSpec[](0));
         assertEq(game.roundCount(), 0);
     }
 
@@ -553,7 +670,7 @@ contract SicBoV2Test is SicBoV2Base {
         game.lock(1);
         vm.roll(block.number + 257);
         vm.expectEmit(address(game));
-        emit SicBoV2Impl.RoundForfeited(1);
+        emit SicBoV2Common.RoundForfeited(1);
         game.reveal(1, 0);
         assertEq(game.reservedLiquidity(address(token)), 0);
         assertEq(game.availableLiquidity(address(token)), HOUSE + 3 * STAKE);
@@ -595,7 +712,7 @@ contract SicBoV2Test is SicBoV2Base {
         game.lock(1);
         vm.roll(block.number + 8192);
         vm.expectEmit(address(game));
-        emit SicBoV2Impl.RoundForfeited(1);
+        emit SicBoV2Common.RoundForfeited(1);
         game.reveal(1, 0);
         _assertForfeited(1, ids);
     }
@@ -626,7 +743,7 @@ contract SicBoV2Test is SicBoV2Base {
         uint256 betId = _bet(alice, 1, BetKind.Big, STAKE);
         vm.warp(game.getRound(1).revealTime);
         vm.expectEmit(address(game));
-        emit ISicBoV1.RoundLocked(1, block.number);
+        emit ISicBoV1Types.RoundLocked(1, block.number);
         assertEq(_claim(betId), 0);
         uint256 lockBlock = game.getRound(1).lockBlock;
         assertEq(lockBlock, block.number);
@@ -657,7 +774,7 @@ contract SicBoV2Test is SicBoV2Base {
         vm.warp(game.getRound(1).revealTime);
         vm.expectEmit(address(game));
         bytes32 e = _entropyFor(BetKind.Small);
-        emit ISicBoV1.RoundRevealed(1, bytes32(0), e, game.computeDice(0, e));
+        emit ISicBoV1Types.RoundRevealed(1, bytes32(0), e, game.computeDice(0, e));
         _bet(bob, 2, BetKind.Big, STAKE);
         assertEq(uint8(game.getRound(1).status), uint8(RoundStatus.Revealed));
         assertEq(uint8(game.getBet(lost).outcome), uint8(BetOutcome.Lost));
@@ -733,9 +850,9 @@ contract SicBoV2Test is SicBoV2Base {
 
     function test_Expire_IsAdvance() public {
         _bet(alice, 1, BetKind.Big, STAKE);
-        vm.expectRevert(SicBoV2Impl.RoundNotExpired.selector);
+        vm.expectRevert(SicBoV2Common.RoundNotExpired.selector);
         game.expireRound(1);
-        vm.expectRevert(SicBoV2Impl.RoundNotFound.selector);
+        vm.expectRevert(SicBoV2Common.RoundNotFound.selector);
         game.expireRound(9);
         assertEq(game.getExpiredRounds().length, 0);
 
@@ -753,7 +870,7 @@ contract SicBoV2Test is SicBoV2Base {
         vm.roll(block.number + 1);
         assertEq(game.expireRounds(ids), 1); // revealed once, then skipped
         assertEq(uint8(game.getRound(1).status), uint8(RoundStatus.Revealed));
-        vm.expectRevert(SicBoV2Impl.RoundNotExpired.selector);
+        vm.expectRevert(SicBoV2Common.RoundNotExpired.selector);
         game.expireRound(1);
     }
 
@@ -763,17 +880,17 @@ contract SicBoV2Test is SicBoV2Base {
         vm.prank(owner);
         game.withdrawHouse(address(token), HOUSE, owner);
         assertEq(game.maxBetAmount(1, BetKind.Big, 0, address(token)), 0);
-        vm.expectRevert(abi.encodeWithSelector(SicBoV2Impl.InsufficientLiquidity.selector, 0, STAKE));
+        vm.expectRevert(abi.encodeWithSelector(SicBoV2Common.InsufficientLiquidity.selector, 0, STAKE));
         _bet(alice, 1, BetKind.Big, STAKE);
         assertEq(game.roundCount(), 0);
-        (ISicBoV1.RoundView memory r,) = game.getCurrentRound();
+        (ISicBoV1Types.RoundView memory r,) = game.getCurrentRound();
         assertEq(r.id, 1);
 
         // Another token still opens the round.
         _betNative(alice, 1, BetKind.Big, 1 ether);
         assertEq(game.roundCount(), 1);
         // Once open, a bet on the lighter side needs no house money.
-        vm.expectRevert(abi.encodeWithSelector(SicBoV2Impl.InsufficientLiquidity.selector, 0, STAKE));
+        vm.expectRevert(abi.encodeWithSelector(SicBoV2Common.InsufficientLiquidity.selector, 0, STAKE));
         _bet(bob, 1, BetKind.Big, STAKE);
     }
 
@@ -814,10 +931,10 @@ contract SicBoV2Test is SicBoV2Base {
         uint256 available = game.availableLiquidity(address(token));
         assertEq(available, HOUSE - STAKE);
         vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(SicBoV2Impl.InsufficientLiquidity.selector, available, available + 1));
+        vm.expectRevert(abi.encodeWithSelector(SicBoV2Common.InsufficientLiquidity.selector, available, available + 1));
         game.withdrawHouse(address(token), available + 1, owner);
         vm.prank(alice);
-        vm.expectRevert(SicBoV2Impl.NotOwner.selector);
+        vm.expectRevert(SicBoV2Common.NotOwner.selector);
         game.withdrawHouse(address(token), 1, alice);
     }
 
@@ -855,17 +972,17 @@ contract SicBoV2Test is SicBoV2Base {
         vm.prank(owner);
         game.pause();
         // A round taking bets is still reported (as in V1)...
-        (ISicBoV1.RoundView memory r, bool open) = game.getCurrentRound();
+        (ISicBoV1Types.RoundView memory r, bool open) = game.getCurrentRound();
         assertTrue(open);
         assertEq(r.id, 1);
-        vm.expectRevert(SicBoV2Impl.GamePaused.selector);
+        vm.expectRevert(SicBoV2Common.GamePaused.selector);
         _bet(bob, 1, BetKind.Big, STAKE);
         // ...but no virtual round once it closes.
         vm.warp(game.getRound(1).betDeadline);
         (r, open) = game.getCurrentRound();
         assertFalse(open);
         assertEq(r.id, 1);
-        vm.expectRevert(SicBoV2Impl.GamePaused.selector);
+        vm.expectRevert(SicBoV2Common.GamePaused.selector);
         _bet(bob, 2, BetKind.Big, STAKE);
         // lock, reveal and claim still run.
         _reveal(1, BetKind.Big);
@@ -880,7 +997,7 @@ contract SicBoV2Test is SicBoV2Base {
     function test_GetCurrentRound_VirtualAfterClose() public {
         _bet(alice, 1, BetKind.Big, STAKE);
         vm.warp(game.getRound(1).betDeadline);
-        (ISicBoV1.RoundView memory r, bool open) = game.getCurrentRound();
+        (ISicBoV1Types.RoundView memory r, bool open) = game.getCurrentRound();
         assertTrue(open);
         assertEq(r.id, 2);
         assertEq(r.revealTime, block.timestamp + 300);
@@ -893,18 +1010,18 @@ contract SicBoV2Test is SicBoV2Base {
         uint256[] memory ids = game.getPlayerBetIds(alice, 0, 10);
         assertEq(ids[0], 2);
         assertEq(ids[1], 1);
-        ISicBoV1.BetView[] memory bets = game.getPlayerBets(alice, 1, 1);
+        ISicBoV1Types.BetView[] memory bets = game.getPlayerBets(alice, 1, 1);
         assertEq(bets[0].id, 1);
         assertEq(uint8(bets[0].outcome), uint8(BetOutcome.Pending));
     }
 
     function test_AdminOnlyOwner() public {
         vm.startPrank(alice);
-        vm.expectRevert(SicBoV2Impl.NotOwner.selector);
+        vm.expectRevert(SicBoV2Common.NotOwner.selector);
         game.setOperator(alice, true);
-        vm.expectRevert(SicBoV2Impl.NotOwner.selector);
+        vm.expectRevert(SicBoV2Common.NotOwner.selector);
         game.setRoundDuration(60);
-        vm.expectRevert(SicBoV2Impl.NotOwner.selector);
+        vm.expectRevert(SicBoV2Common.NotOwner.selector);
         game.pause();
         vm.stopPrank();
     }
@@ -981,7 +1098,7 @@ contract SicBoV2Test is SicBoV2Base {
 // ========== invariants ==========
 
 contract SicBoV2Handler is Test {
-    SicBoV2Harness game;
+    SicBoV2Game game;
     SicBoV2Token token;
     address[3] actors;
     address constant NATIVE = address(0);
@@ -1004,7 +1121,7 @@ contract SicBoV2Handler is Test {
     uint256 public nativeBets;
     uint256 public liquidityReverts;
 
-    constructor(SicBoV2Harness game_, SicBoV2Token token_, address[3] memory actors_) {
+    constructor(SicBoV2Game game_, SicBoV2Token token_, address[3] memory actors_) {
         game = game_;
         token = token_;
         actors = actors_;
@@ -1021,22 +1138,22 @@ contract SicBoV2Handler is Test {
 
     function bet(uint256 actorSeed, uint8 kindSeed, bool native, uint256 amount, uint8 idMode) external step {
         address who = actors[actorSeed % 3];
-        (ISicBoV1.RoundView memory cur,) = game.getCurrentRound();
+        (ISicBoV1Types.RoundView memory cur,) = game.getCurrentRound();
         uint256 id = idMode % 8 == 0 ? cur.id + 1 : cur.id; // sometimes a wrong id
         address t = native ? NATIVE : address(token);
         amount = native ? _bound(amount, 0.01 ether, 1 ether) : _bound(amount, 1e6, 300e6);
-        ISicBoV1.BetSpec[] memory specs = new ISicBoV1.BetSpec[](kindSeed % 2 + 1);
+        ISicBoV1Types.BetSpec[] memory specs = new ISicBoV1Types.BetSpec[](kindSeed % 2 + 1);
         for (uint256 i = 0; i < specs.length; i++) {
             BetKind kind = BetKind((kindSeed >> (4 * i)) % 9 + 1);
             uint8 number = kind == BetKind.Sum ? uint8(3 + (uint256(kindSeed) + idMode + i) % 16) : 0;
-            specs[i] = ISicBoV1.BetSpec({kind: kind, number: number, amount: amount / (i + 1)});
+            specs[i] = ISicBoV1Types.BetSpec({kind: kind, number: number, amount: amount / (i + 1)});
         }
         uint256 total = specs.length == 1 ? amount : amount + amount / 2;
         vm.prank(who);
         try game.placeBets{value: native ? total : 0}(id, t, specs) {
             if (native) nativeBets++;
         } catch (bytes memory err) {
-            if (bytes4(err) == SicBoV2Impl.InsufficientLiquidity.selector) liquidityReverts++;
+            if (bytes4(err) == SicBoV2Common.InsufficientLiquidity.selector) liquidityReverts++;
         }
     }
 
@@ -1099,7 +1216,7 @@ contract SicBoV2Handler is Test {
         vm.roll(bn);
         uint256 n = game.roundCount();
         for (uint256 id = 1; id <= n; id++) {
-            ISicBoV1.RoundView memory r = game.getRound(id);
+            ISicBoV1Types.RoundView memory r = game.getRound(id);
             if (r.lockBlock != 0 && !lockSeen[id]) {
                 lockSeen[id] = true;
                 // I3: locked in this block, at or after betDeadline.
@@ -1141,6 +1258,8 @@ contract SicBoV2InvariantTest is SicBoV2Base {
         game.setRoundDuration(40);
         game.setBetCutoff(30);
         game.fundHouse(address(token), 4 * HOUSE);
+        // House rake on the token, none on the native coin (SPEC D21): every invariant holds with both.
+        game.setRakeBps(address(token), 700);
         vm.stopPrank();
         handler = new SicBoV2Handler(game, token, [alice, bob, carol]);
         targetContract(address(handler));
@@ -1159,7 +1278,7 @@ contract SicBoV2InvariantTest is SicBoV2Base {
         assertFalse(handler.finalChanged(), "I4: final round changed");
 
         for (uint256 id = 1; id <= n; id++) {
-            ISicBoV1.RoundView memory r = game.getRound(id);
+            ISicBoV1Types.RoundView memory r = game.getRound(id);
             // I5a: no empty round; I2: never Cancelled.
             assertGt(r.betCount, 0, "I5a: empty round");
             assertTrue(r.status == RoundStatus.Open || r.status == RoundStatus.Revealed, "I2: bad status");
@@ -1183,7 +1302,7 @@ contract SicBoV2InvariantTest is SicBoV2Base {
                 uint256 owed;
                 uint256[] memory ids = game.getRoundBetIds(id);
                 for (uint256 i = 0; i < ids.length; i++) {
-                    ISicBoV1.BetView memory b = game.getBet(ids[i]);
+                    ISicBoV1Types.BetView memory b = game.getBet(ids[i]);
                     if (b.token == t && b.claimable) owed += b.payout;
                 }
                 assertEq(held, owed, "I5: reservation leak");
@@ -1193,7 +1312,7 @@ contract SicBoV2InvariantTest is SicBoV2Base {
 
         // I2: only Won / Lost / Pending.
         for (uint256 b = 1; b <= bets; b++) {
-            ISicBoV1.BetView memory v = game.getBet(b);
+            ISicBoV1Types.BetView memory v = game.getBet(b);
             assertTrue(v.outcome != BetOutcome.Refunded, "I2: refund");
             if (v.outcome == BetOutcome.Pending) {
                 assertEq(uint8(game.getRound(v.roundId).status), uint8(RoundStatus.Open));

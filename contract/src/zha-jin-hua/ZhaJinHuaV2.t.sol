@@ -7,6 +7,7 @@ import {GameRouterV2} from "../GameRouterV2.sol";
 import {ZhaJinHuaV2Impl} from "./ZhaJinHuaV2Impl.sol";
 import {ZjhStatus, ZjhOutcome} from "./ZhaJinHuaStorageV2.sol";
 import {PlayerAccessV2, ACCESS_DENYLIST, ACCESS_ALLOWLIST} from "../PlayerAccessV2.sol";
+import {HouseRakeLib, HouseRakeV2} from "../HouseRakeV2.sol";
 
 contract ZJHToken is ERC20 {
     mapping(address => bool) public blocked;
@@ -352,7 +353,7 @@ contract ZhaJinHuaV2Test is Test {
     function test_Version() public view {
         (bytes32 g, uint16 ma, uint16 mi, uint16 pa) = game.version();
         assertEq(g, keccak256("game.zha-jin-hua"));
-        assertEq(abi.encode(ma, mi, pa), abi.encode(uint16(1), uint16(2), uint16(0)));
+        assertEq(abi.encode(ma, mi, pa), abi.encode(uint16(1), uint16(3), uint16(0)));
     }
 
     // FAIR_MULTIPLIER_BPS = floor(10000 / P(win)) from the exact count over every pair of
@@ -689,5 +690,112 @@ contract ZhaJinHuaV2Test is Test {
             token.balanceOf(alice) + token.balanceOf(bob) + game.availableLiquidity(address(token)),
             2 * FUNDS + HOUSE_FUNDS
         );
+    }
+
+    // ---------- house rake (SPEC D21) ----------
+
+    function _setRake(address t, uint16 bps) internal {
+        vm.prank(owner);
+        game.setRakeBps(t, bps);
+    }
+
+    function test_Rake_OwnerOnlyAndCapped() public {
+        assertEq(game.rakeBps(address(token)), 0);
+        vm.prank(alice);
+        vm.expectRevert(ZhaJinHuaV2Impl.NotOwner.selector);
+        game.setRakeBps(address(token), 500);
+        vm.prank(owner);
+        vm.expectRevert(HouseRakeV2.InvalidRakeBps.selector);
+        game.setRakeBps(address(token), 2_001);
+        vm.prank(owner);
+        vm.expectEmit(address(game));
+        emit HouseRakeV2.RakeBpsUpdated(address(token), 2_000);
+        game.setRakeBps(address(token), 2_000);
+        assertEq(game.rakeBps(address(token)), 2_000);
+        assertEq(game.rakeBps(NATIVE), 0, "per token");
+    }
+
+    // 5% of the net win (WIN - STAKE); getTable shows the net, winPayout stays the gross lock.
+    function test_Rake_WinPaysNet() public {
+        _setRake(address(token), 500);
+        uint256 id = _create(alice);
+        assertEq(game.rakeBpsOf(id), 500);
+        _mine(id, _entropy(id, ZjhOutcome.Win));
+        _ledger();
+        uint256 rake = (WIN - STAKE) * 5 / 100;
+        assertEq(game.getTable(id).payout, WIN - rake, "preview");
+        assertEq(game.getRound(id).winPayout, WIN);
+        uint256 before = token.balanceOf(alice);
+        vm.expectEmit(address(game));
+        emit HouseRakeLib.RakeTaken(id, alice, address(token), rake);
+        vm.expectEmit(address(game));
+        emit ZhaJinHuaV2Impl.RoundSettled(id, alice, ZjhOutcome.Win, WIN - rake);
+        game.settle(id);
+        assertEq(token.balanceOf(alice) - before, WIN - rake);
+        assertEq(game.getRound(id).payout, WIN - rake);
+        assertEq(game.getTable(id).payout, WIN - rake);
+        assertEq(game.rakeOf(id), rake);
+        assertEq(game.rakeTotal(address(token)), rake);
+        assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS - (WIN - STAKE) + rake);
+        _ledger();
+    }
+
+    function test_Rake_LoseAndTieNotRaked() public {
+        _setRake(address(token), 2_000);
+        uint256 lose = _create(alice);
+        _mine(lose, _entropy(lose, ZjhOutcome.Lose));
+        game.settle(lose);
+        uint256 tie = _create(alice);
+        bytes32 h;
+        for (uint256 i = 0;; i++) {
+            h = keccak256(abi.encode("tie", i));
+            if (_refOutcome(h, tie) == ZjhOutcome.Tie) break;
+        }
+        _mine(tie, h);
+        game.settle(tie);
+        assertEq(uint8(game.getRound(tie).outcome), uint8(ZjhOutcome.Tie));
+        assertEq(game.rakeOf(lose) + game.rakeOf(tie), 0);
+        assertEq(game.rakeTotal(address(token)), 0);
+        assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS + 2 * STAKE);
+        _ledger();
+    }
+
+    function test_Rake_LockedAtRoundOpen() public {
+        _setRake(address(token), 700);
+        uint256 a = _create(alice);
+        _setRake(address(token), 0);
+        _mine(a, _entropy(a, ZjhOutcome.Win));
+        uint256 before = token.balanceOf(alice);
+        game.settle(a);
+        assertEq(game.rakeBpsOf(a), 700);
+        assertEq(token.balanceOf(alice) - before, WIN - (WIN - STAKE) * 7 / 100);
+
+        uint256 b = _create(bob);
+        _setRake(address(token), 2_000);
+        _mine(b, _entropy(b, ZjhOutcome.Win));
+        before = token.balanceOf(bob);
+        game.settle(b);
+        assertEq(game.rakeBpsOf(b), 0);
+        assertEq(game.rakeOf(b), 0);
+        assertEq(token.balanceOf(bob) - before, WIN);
+        assertEq(game.rakeTotal(address(token)), (WIN - STAKE) * 7 / 100);
+        _ledger();
+    }
+
+    function testFuzz_Rake_SettleMatchesPage(bytes32 h, uint16 bps) public {
+        vm.assume(h != bytes32(0));
+        bps = uint16(bound(bps, 0, 2_000));
+        _setRake(address(token), bps);
+        uint256 id = _create(alice);
+        _mine(id, h);
+        uint256 rake = (WIN - STAKE) * bps / 10_000;
+        uint256 pay = _refOutcome(h, id) == ZjhOutcome.Win ? WIN - rake : 0;
+        assertEq(game.getTable(id).payout, pay, "preview");
+        uint256 before = token.balanceOf(alice);
+        game.settle(id);
+        assertEq(token.balanceOf(alice) - before, pay);
+        assertEq(game.rakeOf(id), pay == 0 ? 0 : rake);
+        assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS + STAKE - pay);
+        _ledger();
     }
 }

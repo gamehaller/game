@@ -3,6 +3,15 @@
   "scissor-stone-paper": {
     "releases": [
       {
+        "version": "1.3.0",
+        "date": "2026-12-18",
+        "changes": [
+          "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
+          "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
+          "storage 用掉 __gap 的四个 slot，可以从上一版直接升级。"
+        ]
+      },
+      {
         "version": "1.2.0",
         "date": "2026-12-15",
         "changes": [
@@ -56,6 +65,15 @@
   },
   "nine-and-half": {
     "releases": [
+      {
+        "version": "1.3.0",
+        "date": "2026-12-18",
+        "changes": [
+          "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
+          "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
+          "storage 用掉 __gap 的四个 slot，可以从上一版直接升级。"
+        ]
+      },
       {
         "version": "1.2.0",
         "date": "2026-12-15",
@@ -111,6 +129,16 @@
   "guess-coin": {
     "releases": [
       {
+        "version": "1.3.0",
+        "date": "2026-12-18",
+        "changes": [
+          "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
+          "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
+          "开奖类按每注抽：下注时就以当下费率算出抽水后的赔率写进注单（maxBetAmount 也用它）；rakeOf(betId) 是这注赢时会扣的金额，赢的注被领取时才计入 rakeTotal。",
+          "storage 用掉 __gap 的四个 slot，可以从上一版直接升级。"
+        ]
+      },
+      {
         "version": "1.2.0",
         "date": "2026-12-15",
         "changes": [
@@ -155,6 +183,25 @@
   },
   "lucky-number": {
     "releases": [
+      {
+        "version": "1.4.0",
+        "date": "2026-12-18",
+        "changes": [
+          "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
+          "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
+          "开奖类按每注抽：下注时就以当下费率算出抽水后的赔率写进注单（maxBetAmount 也用它）；rakeOf(betId) 是这注赢时会扣的金额，赢的注被领取时才计入 rakeTotal。",
+          "storage 用掉 __gap 的四个 slot，可以从上一版直接升级。"
+        ]
+      },
+      {
+        "version": "1.3.0",
+        "date": "2026-12-18",
+        "changes": [
+          "拆成 impl + extension 两个合约（SPEC D20）：下注、开奖、领奖、提领与 version() 留在 impl，owner 设置、庄家资金（注资与提出）与查询移到 extension，由 impl 的 fallback 以 delegatecall 转过去。合约原本已接近 24,576 bytes 的上限，拆开后才有空间加新功能。",
+          "对外 ABI 不变：前端与对接方照旧调用 router；另新增 extension()（这个 impl 用的 extension 地址）与 extensionGame()。owner 设置多一次 delegatecall，约多 2–3k gas。",
+          "storage 不变，可以从上一版直接升级（先部署 extension，再部署指向它的 impl，然后 upgradeTo）。"
+        ]
+      },
       {
         "version": "1.2.0",
         "date": "2026-12-15",
@@ -201,6 +248,25 @@
   "sic-bo": {
     "releases": [
       {
+        "version": "1.4.0",
+        "date": "2026-12-18",
+        "changes": [
+          "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
+          "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
+          "开奖类按每注抽：下注时就以当下费率算出抽水后的赔率写进注单（maxBetAmount 也用它）；rakeOf(betId) 是这注赢时会扣的金额，赢的注被领取时才计入 rakeTotal。",
+          "storage 用掉 __gap 的四个 slot，可以从上一版直接升级。"
+        ]
+      },
+      {
+        "version": "1.3.0",
+        "date": "2026-12-18",
+        "changes": [
+          "拆成 impl + extension 两个合约（SPEC D20）：下注、开奖、领奖、提领与 version() 留在 impl，owner 设置、庄家资金（注资与提出）与查询移到 extension，由 impl 的 fallback 以 delegatecall 转过去。合约原本已接近 24,576 bytes 的上限，拆开后才有空间加新功能。",
+          "对外 ABI 不变：前端与对接方照旧调用 router；另新增 extension()（这个 impl 用的 extension 地址）与 extensionGame()。owner 设置多一次 delegatecall，约多 2–3k gas。",
+          "storage 不变，可以从上一版直接升级（先部署 extension，再部署指向它的 impl，然后 upgradeTo）。"
+        ]
+      },
+      {
         "version": "1.2.0",
         "date": "2026-12-15",
         "changes": [
@@ -246,6 +312,15 @@
   "blackjack": {
     "releases": [
       {
+        "version": "1.3.0",
+        "date": "2026-12-18",
+        "changes": [
+          "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
+          "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
+          "storage 用掉 __gap 的四个 slot，可以从上一版直接升级。"
+        ]
+      },
+      {
         "version": "1.2.0",
         "date": "2026-12-15",
         "changes": [
@@ -278,6 +353,16 @@
   "pai-gow": {
     "releases": [
       {
+        "version": "1.3.0",
+        "date": "2026-12-18",
+        "changes": [
+          "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
+          "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
+          "开奖类按每注抽：下注时就以当下费率算出抽水后的赔率写进注单（maxBetAmount 也用它）；rakeOf(betId) 是这注赢时会扣的金额，赢的注被领取时才计入 rakeTotal。",
+          "storage 用掉 __gap 的四个 slot，可以从上一版直接升级。"
+        ]
+      },
+      {
         "version": "1.2.0",
         "date": "2026-12-15",
         "changes": [
@@ -309,6 +394,24 @@
   },
   "fruit-machine": {
     "releases": [
+      {
+        "version": "1.6.0",
+        "date": "2026-12-18",
+        "changes": [
+          "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
+          "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
+          "storage 用掉 __gap 的四个 slot，可以从上一版直接升级。"
+        ]
+      },
+      {
+        "version": "1.5.0",
+        "date": "2026-12-18",
+        "changes": [
+          "拆成 impl + extension 两个合约（SPEC D20）：下注、开奖、领奖、提领与 version() 留在 impl，owner 设置、庄家资金（注资与提出）与查询移到 extension，由 impl 的 fallback 以 delegatecall 转过去。合约原本已接近 24,576 bytes 的上限，拆开后才有空间加新功能。",
+          "对外 ABI 不变：前端与对接方照旧调用 router；另新增 extension()（这个 impl 用的 extension 地址）与 extensionGame()。owner 设置多一次 delegatecall，约多 2–3k gas。",
+          "storage 不变，可以从上一版直接升级（先部署 extension，再部署指向它的 impl，然后 upgradeTo）。"
+        ]
+      },
       {
         "version": "1.4.0",
         "date": "2026-12-15",
@@ -361,6 +464,15 @@
   "zha-jin-hua": {
     "releases": [
       {
+        "version": "1.3.0",
+        "date": "2026-12-18",
+        "changes": [
+          "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
+          "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
+          "storage 用掉 __gap 的四个 slot，可以从上一版直接升级。"
+        ]
+      },
+      {
         "version": "1.2.0",
         "date": "2026-12-15",
         "changes": [
@@ -392,6 +504,15 @@
   },
   "niuniu": {
     "releases": [
+      {
+        "version": "1.3.0",
+        "date": "2026-12-18",
+        "changes": [
+          "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
+          "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
+          "storage 用掉 __gap 的四个 slot，可以从上一版直接升级。"
+        ]
+      },
       {
         "version": "1.2.0",
         "date": "2026-12-15",

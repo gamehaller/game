@@ -7,6 +7,7 @@ import {GameRouterV2} from "../GameRouterV2.sol";
 import {BlackjackV2Impl} from "./BlackjackV2Impl.sol";
 import {BjStatus, BjPending, BjOutcome} from "./BlackjackStorageV2.sol";
 import {PlayerAccessV2, ACCESS_DENYLIST, ACCESS_ALLOWLIST} from "../PlayerAccessV2.sol";
+import {HouseRakeLib, HouseRakeV2} from "../HouseRakeV2.sol";
 
 contract BJToken is ERC20 {
     mapping(address => bool) public blocked;
@@ -312,7 +313,7 @@ contract BlackjackV2Test is Test {
     function test_Version() public view {
         (bytes32 g, uint16 ma, uint16 mi, uint16 pa) = game.version();
         assertEq(g, keccak256("game.blackjack"));
-        assertEq(abi.encode(ma, mi, pa), abi.encode(uint16(1), uint16(2), uint16(0)));
+        assertEq(abi.encode(ma, mi, pa), abi.encode(uint16(1), uint16(3), uint16(0)));
     }
 
     function test_Create_LocksHouseStakeAndWaitsForBlock() public {
@@ -734,5 +735,131 @@ contract BlackjackV2Test is Test {
         assertEq(game.actionWindow(), 2 minutes);
         vm.expectRevert(BlackjackV2Impl.AlreadyInitialized.selector);
         game.initialize();
+    }
+
+    // ---------- house rake (SPEC D21) ----------
+
+    function _setRake(address t, uint16 bps) internal {
+        vm.prank(owner);
+        game.setRakeBps(t, bps);
+    }
+
+    // Deals hard 20, the player stands, and the dealer's cards give want.
+    function _standTo(uint256 id, BjOutcome want) internal {
+        bytes32 h = _dealEntropy(id, HARD_20);
+        _mine(id, h);
+        _stand(game.getRound(id).player, id);
+        for (uint256 i = 0;; i++) {
+            bytes32 hs = keccak256(abi.encode("stand", want, i));
+            Ref memory r = _refDeal(h, id);
+            _refDealerPlay(r, hs, id);
+            if (_refOutcome(r.p, r.d) == want) return _mine(id, hs);
+        }
+    }
+
+    function test_Rake_OwnerOnlyAndCapped() public {
+        assertEq(game.rakeBps(address(token)), 0);
+        vm.prank(alice);
+        vm.expectRevert(BlackjackV2Impl.NotOwner.selector);
+        game.setRakeBps(address(token), 500);
+        vm.prank(owner);
+        vm.expectRevert(HouseRakeV2.InvalidRakeBps.selector);
+        game.setRakeBps(address(token), 2_001);
+        vm.prank(owner);
+        vm.expectEmit(address(game));
+        emit HouseRakeV2.RakeBpsUpdated(address(token), 2_000);
+        game.setRakeBps(address(token), 2_000);
+        assertEq(game.rakeBps(address(token)), 2_000);
+        assertEq(game.rakeBps(NATIVE), 0, "per token");
+    }
+
+    // 5% of the net win (1:1): the player gets 1.95x, the rake stays in houseBalance.
+    function test_Rake_WinPaysNet() public {
+        _setRake(address(token), 500);
+        uint256 id = _create(alice);
+        assertEq(game.rakeBpsOf(id), 500);
+        _standTo(id, BjOutcome.Win);
+        _ledger();
+        uint256 rake = STAKE * 5 / 100;
+        uint256 before = token.balanceOf(alice);
+        vm.expectEmit(address(game));
+        emit HouseRakeLib.RakeTaken(id, alice, address(token), rake);
+        vm.expectEmit(address(game));
+        emit BlackjackV2Impl.RoundSettled(id, alice, BjOutcome.Win, 2 * STAKE - rake);
+        game.settle(id);
+        assertEq(token.balanceOf(alice) - before, 2 * STAKE - rake);
+        assertEq(game.getRound(id).payout, 2 * STAKE - rake);
+        assertEq(game.rakeOf(id), rake);
+        assertEq(game.rakeTotal(address(token)), rake);
+        assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS - STAKE + rake);
+        _ledger();
+    }
+
+    // A natural pays 3:2: the rake is on the 1.5x net win, not on the whole payout.
+    function test_Rake_NaturalRakedOnNetWin() public {
+        _setRake(address(token), 1_000);
+        uint256 id = _create(alice);
+        _mine(id, _dealEntropy(id, PLAYER_BJ));
+        uint256 rake = (STAKE * 3 / 2) * 1_000 / 10_000;
+        uint256 before = token.balanceOf(alice);
+        vm.expectEmit(address(game));
+        emit HouseRakeLib.RakeTaken(id, alice, address(token), rake);
+        game.settle(id);
+        assertEq(uint8(game.getRound(id).outcome), uint8(BjOutcome.Blackjack));
+        assertEq(token.balanceOf(alice) - before, STAKE + STAKE * 3 / 2 - rake);
+        assertEq(game.getRound(id).payout, STAKE + STAKE * 3 / 2 - rake);
+        assertEq(game.rakeOf(id), rake);
+        assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS - STAKE * 3 / 2 + rake);
+        _ledger();
+    }
+
+    function test_Rake_PushLossForfeitNotRaked() public {
+        _setRake(address(token), 2_000);
+        uint256 push = _create(alice);
+        _mine(push, _dealEntropy(push, BOTH_BJ));
+        uint256 before = token.balanceOf(alice);
+        game.settle(push);
+        assertEq(uint8(game.getRound(push).outcome), uint8(BjOutcome.Push));
+        assertEq(token.balanceOf(alice) - before, STAKE);
+
+        uint256 lose = _create(alice);
+        _standTo(lose, BjOutcome.Lose);
+        game.settle(lose);
+        assertEq(uint8(game.getRound(lose).outcome), uint8(BjOutcome.Lose));
+
+        uint256 forfeit = _create(bob);
+        _mine(forfeit, _dealEntropy(forfeit, HARD_LOW));
+        vm.warp(block.timestamp + 10 minutes + 1);
+        game.settle(forfeit);
+        assertEq(uint8(game.getRound(forfeit).outcome), uint8(BjOutcome.Forfeit));
+
+        assertEq(game.rakeBpsOf(push), 2_000);
+        assertEq(game.rakeOf(push) + game.rakeOf(lose) + game.rakeOf(forfeit), 0);
+        assertEq(game.rakeTotal(address(token)), 0);
+        assertEq(game.availableLiquidity(address(token)), HOUSE_FUNDS + 2 * STAKE);
+        _ledger();
+    }
+
+    // The rate is locked when the round opens: changing it before the stand changes nothing.
+    function test_Rake_LockedAtRoundOpen() public {
+        _setRake(address(token), 700);
+        uint256 a = _create(alice);
+        _setRake(address(token), 0);
+        _standTo(a, BjOutcome.Win);
+        uint256 before = token.balanceOf(alice);
+        game.settle(a);
+        assertEq(game.rakeBpsOf(a), 700);
+        assertEq(token.balanceOf(alice) - before, 2 * STAKE - STAKE * 7 / 100);
+
+        uint256 b = _create(bob);
+        _setRake(address(token), 2_000);
+        _standTo(b, BjOutcome.Win);
+        before = token.balanceOf(bob);
+        game.settle(b);
+        assertEq(game.rakeBpsOf(b), 0);
+        assertEq(game.rakeOf(b), 0);
+        assertEq(token.balanceOf(bob) - before, 2 * STAKE);
+        assertEq(game.rakeTotal(address(token)), STAKE * 7 / 100);
+        _ledger();
     }
 }

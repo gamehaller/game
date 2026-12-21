@@ -406,7 +406,7 @@ $("backBtn").onclick = () => {
 };
 
 function gameContract(runner = st.w.provider) {
-  const abi = [...G.COMMON_ABI, ...G.ACCESS_ABI, ...G.ABI_BY_TYPE[st.game.type], ...(G.ODDS_ABI[st.game.key] || [])];
+  const abi = [...G.COMMON_ABI, ...G.ACCESS_ABI, ...G.RAKE_ABI, ...G.ABI_BY_TYPE[st.game.type], ...(G.ODDS_ABI[st.game.key] || [])];
   return new ethers.Contract(st.router, abi, runner);
 }
 const routerContract = (runner = st.w.provider) => new ethers.Contract(st.router, G.ROUTER_ABI, runner);
@@ -747,6 +747,8 @@ async function loadTokens() {
   st.tokens = await Promise.all([...set.keys()].map(async (a) => {
     const info = await G.tokenInfo(st.w.provider, st.w.chainId, a).catch(() => ({ address: a, symbol: "?", decimals: 18 }));
     const t = { info, allowed: await g.isTokenAllowed(a), avail: await g.availableLiquidity(a) };
+    // House rake (SPEC D21): null on impls before it.
+    [t.rakeBps, t.rakeTotal] = await Promise.all([g.rakeBps(a).then(Number, () => null), g.rakeTotal(a).catch(() => null)]);
     // Open but missing from the on-chain list: allowed before the upgrade to D19.
     t.unlisted = st.chainTokens != null && t.allowed && !st.chainTokens.has(a);
     // cap: null on battle impls before v1.0.2 (no maxStakeCap).
@@ -779,6 +781,9 @@ function renderTokens() {
     } else if (stake) stats.push(`<div class="stat"><span class="k">目前可押上限</span><b>${esc(f(t.maxStake, t))}</b></div>`);
     else stats.push(`<div class="stat"><span class="k">已预留（未开奖注单最差赔付）</span><b>${esc(f(t.reserved, t))}</b></div>`,
       `<div class="stat"><span class="k">待领取的转账失败款</span><b>${esc(f(t.pending, t))}</b></div>`);
+    if (t.rakeBps != null) stats.push(`<div class="stat"><span class="k">累计抽水</span><b>${esc(f(t.rakeTotal, t))}</b></div>`);
+    const rake = t.rakeBps == null ? "" : `<div class="row"><label class="field">抽水（玩家赢的净利 %，0 = 不抽，最高 ${G.MAX_RAKE_BPS / 100}%）<input type="text" data-in="rake" value="${t.rakeBps / 100}"></label><button class="ghost" data-a="rake">设置</button></div>
+        <p class="hint" style="margin:6px 0 0">只对之后的下注／新开的局生效；平手、退款不抽。</p>`;
     const lowWarn = fruit && t.symbolCap && t.avail < t.symbolCap * (G.FRUIT_MAX_MULTIPLIER - 1n)
       ? `<div class="banner warn">庄家可用资金低于上限的 199 倍，押满上限的 BAR 会被拒。</div>` : "";
     const limits = stake
@@ -795,7 +800,7 @@ function renderTokens() {
       <button class="ghost" data-a="toggle">${t.allowed ? "停止开放" : "开放下注"}</button></span></div>
     <div class="stats">${stats.join("")}</div>${lowWarn}
     <div class="tokgrid">
-      <div class="sub"><h4>下注限制</h4>${limits}</div>
+      <div class="sub"><h4>下注限制</h4>${limits}${rake}</div>
       <div class="sub"><h4>注资</h4><div class="row"><label class="field">注资金额<input type="text" data-in="fund" placeholder="0"></label><button data-a="fund">注资</button></div>
         <p class="hint" style="margin:6px 0 0">从你的钱包转入庄家资金。</p></div>
       <div class="sub"><h4>提现</h4>
@@ -835,6 +840,13 @@ $("tokenList").onclick = async (e) => {
         const v = G.parseAmount(val("symbolCap"), t.info.decimals, "单一图案上限");
         if (v === 0n) return toast("单一图案上限必须大于 0。", true);
         return act(`设置 ${sym} 单一图案上限`, () => g.setMaxSymbolStake(t.info.address, v));
+      }
+      case "rake": {
+        const txt = val("rake").trim(), pct = Number(txt);
+        if (txt === "" || !Number.isFinite(pct) || pct < 0 || Math.round(pct * 100) > G.MAX_RAKE_BPS || Math.abs(pct * 100 - Math.round(pct * 100)) > 1e-9)
+          return toast(`抽水请输入 0～${G.MAX_RAKE_BPS / 100} 之间、最多两位小数的百分比。`, true);
+        const bps = Math.round(pct * 100);
+        return act(`设置 ${sym} 抽水 ${bps / 100}%`, () => g.setRakeBps(t.info.address, bps));
       }
       case "limits": {
         const lo = G.parseAmount(val("minBet"), t.info.decimals, "单注下限"), hi = G.parseAmount(val("maxBet"), t.info.decimals, "单注上限");
@@ -1281,11 +1293,25 @@ async function latestImplAddress(deployIfMissing) {
   if (found) return found;
   const k = G.implKey(st.w.chainId, want.runtimeHash);
   if (!deployIfMissing) return null;
+  // An impl with an extension (SPEC D20): the extension first, unless the chain has it.
+  let ext = null;
+  if (want.extension) {
+    ext = await G.findExtension(p, st.w.chainId, want.extension);
+    if (!ext) {
+      toast(`部署 v${want.version} 的 extension：请在钱包确认…`);
+      const erc = await G.sendAndWait(p, () => st.w.signer.sendTransaction({ data: bc.contracts[want.extension].bytecode }), () => toast("已送出，等待确认…"));
+      ext = await G.deployedAddress(p, erc);
+      if (!(await G.isBundled(p, ext, want.extension))) throw new Error("部署出来的 extension code 不符");
+      G.lsSet(G.implKey(st.w.chainId, bc.contracts[want.extension].runtimeHash), ext);
+    }
+  }
+  const data = await G.implCreationData(st.game.impl, ext);
   toast(`部署 v${want.version} 合约：请在钱包确认…`);
-  const rc = await G.sendAndWait(p, () => st.w.signer.sendTransaction({ data: want.bytecode }), () => toast("已送出，等待确认…"));
-  if ((await G.implNameOf(p, rc.contractAddress)).name !== st.game.impl) throw new Error("部署出来的合约 code 不符");
-  G.lsSet(k, rc.contractAddress);
-  return rc.contractAddress;
+  const rc = await G.sendAndWait(p, () => st.w.signer.sendTransaction({ data }), () => toast("已送出，等待确认…"));
+  const addr = await G.deployedAddress(p, rc);
+  if ((await G.implNameOf(p, addr)).name !== st.game.impl) throw new Error("部署出来的合约 code 不符");
+  G.lsSet(k, addr);
+  return addr;
 }
 
 async function upgradeToLatest() {
@@ -1293,8 +1319,9 @@ async function upgradeToLatest() {
   const between = await G.releasesBetween(st.game, i.installed.version, latest.version);
   const notes = between.map((r) => `v${r.version}：\n- ` + r.changes.join("\n- ")).join("\n\n");
   let target = await latestImplAddress(false).catch(() => null);
+  const hasExt = !!(await G.loadBytecode()).contracts[st.game.impl]?.extension;
   if (!confirm(`把 ${st.game.name} 从 ${i.installed.label} 升级到 v${latest.version}？\n\n${notes}\n\n` +
-    (target ? "会送出 1 笔交易（upgradeTo）。" : "这条链上还没有这一版的合约：会先部署它，再升级（2 笔交易）。"))) return;
+    (target ? "会送出 1 笔交易（upgradeTo）。" : `这条链上还没有这一版的合约：会先部署它，再升级（${hasExt ? "最多 3" : "2"} 笔交易）。`))) return;
   if (st.busy) return toast("上一个操作还在处理中，请稍候。", true);
   try {
     if (!target) { st.busy = true; try { target = await latestImplAddress(true); } finally { st.busy = false; } }

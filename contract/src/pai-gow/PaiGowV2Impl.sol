@@ -16,6 +16,7 @@ import {GameProxyStorage, GAME_PROXY_STORAGE_SLOT} from "../GameProxyStorage.sol
 import {IGameVersion} from "../IGameVersion.sol";
 import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
 import {TokenList, TokenListV2} from "../TokenListV2.sol";
+import {HouseRake, HouseRakeLib, HouseRakeV2} from "../HouseRakeV2.sol";
 import {IPaiGowV2, PAI_GOW_GAME_ID} from "./IPaiGowV2.sol";
 
 // Pai gow (小牌九) against the house without an operator (contract/src/SPEC.md §3, §3.8).
@@ -36,12 +37,12 @@ import {IPaiGowV2, PAI_GOW_GAME_ID} from "./IPaiGowV2.sol";
 //   28 雜五(1,4) 29 雜五(2,3)  30 丁三(1,2)  31 二四(2,4)
 // so a tile's pair is id >> 1 and its rank (15 for 天 ... 1 for 雜五, 0 for 丁三 / 二四)
 // is 15 - (id >> 1).
-contract PaiGowV2Impl is IPaiGowV2, IGameVersion, PlayerAccessV2, TokenListV2 {
+contract PaiGowV2Impl is IPaiGowV2, IGameVersion, PlayerAccessV2, TokenListV2, HouseRakeV2 {
     using SafeERC20 for IERC20;
 
     // This impl's release (SPEC §5.3).
     uint16 internal constant VERSION_MAJOR = 1;
-    uint16 internal constant VERSION_MINOR = 2;
+    uint16 internal constant VERSION_MINOR = 3;
     uint16 internal constant VERSION_PATCH = 0;
 
     uint32 public constant BPS = 10_000;
@@ -145,7 +146,11 @@ contract PaiGowV2Impl is IPaiGowV2, IGameVersion, PlayerAccessV2, TokenListV2 {
         return PaiGowStorageV2Lib.get().tokenList;
     }
 
-    function _checkOwner() internal view override onlyOwner {}
+    function _rakeStorage() internal view override returns (HouseRake storage) {
+        return PaiGowStorageV2Lib.get().rake;
+    }
+
+    function _checkOwner() internal view override(PlayerAccessV2, HouseRakeV2) onlyOwner {}
 
     function _getProxyStorage() internal pure returns (GameProxyStorage storage s) {
         bytes32 slot = GAME_PROXY_STORAGE_SLOT;
@@ -202,11 +207,12 @@ contract PaiGowV2Impl is IPaiGowV2, IGameVersion, PlayerAccessV2, TokenListV2 {
 
         TokenTotals storage t = r.totals[token];
         if (t.amount == 0) r.tokens.push(token);
-        uint256 payout = amount * s.multiplierBps / BPS;
+        betId = ++s.nextBetId;
+        // The house rake (SPEC D21) comes off the payout now, so the reservation is the raked one.
+        uint256 payout = HouseRakeLib.quote(s.rake, betId, token, amount, s.multiplierBps);
         t.amount += amount;
         t.payout += payout;
 
-        betId = ++s.nextBetId;
         s.bets[betId] =
             Bet({player: msg.sender, claimed: false, token: token, roundId: roundId, amount: amount, payout: payout});
         r.betIds.push(betId);
@@ -270,6 +276,7 @@ contract PaiGowV2Impl is IPaiGowV2, IGameVersion, PlayerAccessV2, TokenListV2 {
             r.totals[b.token].reserved -= paid;
             s.reserved[b.token] -= paid;
             emit BetClaimed(betIds[i], b.roundId, b.player, paid);
+            HouseRakeLib.claimed(s.rake, betIds[i], b.player, b.token);
             _payout(betIds[i], b.token, b.player, paid);
             claimed++;
         }
@@ -713,8 +720,9 @@ contract PaiGowV2Impl is IPaiGowV2, IGameVersion, PlayerAccessV2, TokenListV2 {
     }
 
     // Largest single bet the house can back now (also capped by maxBet); 0 once the round
-    // no longer takes bets, except getCurrentRound's virtual round. A bet x adds
-    // floor(m x) to the reservation and x to the balance, so it fits as long as
+    // no longer takes bets, except getCurrentRound's virtual round. With m the multiplier
+    // after the house rake (SPEC D21), a bet x adds floor(m x) to the reservation and x to
+    // the balance, so it fits as long as
     // floor((m - 1) x) <= available.
     function maxBetAmount(uint256 roundId, address token) external view returns (uint256 amount) {
         PaiGowStorageV2 storage s = PaiGowStorageV2Lib.get();
@@ -724,7 +732,8 @@ contract PaiGowV2Impl is IPaiGowV2, IGameVersion, PlayerAccessV2, TokenListV2 {
         } else if (r.status != RoundStatus.Open || block.timestamp >= r.betDeadline) {
             return 0;
         }
-        amount = ((_availableLiquidity(token) + 1) * BPS - 1) / (s.multiplierBps - BPS);
+        uint256 m = HouseRakeLib.netMultiplier(s.multiplierBps, s.rake.bps[token]);
+        amount = ((_availableLiquidity(token) + 1) * BPS - 1) / (m > BPS ? m - BPS : 1);
         uint256 cap = s.maxBet[token];
         if (cap != 0 && amount > cap) amount = cap;
     }

@@ -15,6 +15,7 @@ import {GameProxyStorage, GAME_PROXY_STORAGE_SLOT} from "../GameProxyStorage.sol
 import {IGameVersion, GameIds} from "../IGameVersion.sol";
 import {PlayerAccess, PlayerAccessV2} from "../PlayerAccessV2.sol";
 import {TokenList, TokenListV2} from "../TokenListV2.sol";
+import {HouseRake, HouseRakeLib, HouseRakeV2} from "../HouseRakeV2.sol";
 import {IScissorStonePaperV1} from "./IScissorStonePaperV1.sol";
 
 // Daemon-less scissor-stone-paper (see contract/src/SPEC.md §4), deployed behind a GameRouter.
@@ -29,15 +30,16 @@ import {IScissorStonePaperV1} from "./IScissorStonePaperV1.sol";
 //   on and while the createBlock hash is readable; that reveal settles the round.
 // - The house always counts as revealed: a creator who does not reveal in time (deadline,
 //   or the createBlock hash expired) loses the stake to the house. Nothing is refunded.
-// Whatever the house wins (or gets back on a draw) returns to houseBalance.
+// Whatever the house wins (or gets back on a draw) returns to houseBalance, and so does the
+// house rake on a creator win (SPEC D21): a share of the net win, at the rate locked in createRound.
 // Fairness assumes the block producer does not play (it can grind the block hash).
-contract ScissorStonePaperV2Impl is IScissorStonePaperV1, IGameVersion, PlayerAccessV2, TokenListV2 {
+contract ScissorStonePaperV2Impl is IScissorStonePaperV1, IGameVersion, PlayerAccessV2, TokenListV2, HouseRakeV2 {
     using SafeERC20 for IERC20;
 
     // This impl's release (SPEC §5.3). Bump it with every change and add the release to
     // admin-ui/tools/releases.json; tools/build-bytecode.sh refuses a mismatch.
     uint16 internal constant VERSION_MAJOR = 1;
-    uint16 internal constant VERSION_MINOR = 2;
+    uint16 internal constant VERSION_MINOR = 3;
     uint16 internal constant VERSION_PATCH = 0;
     using EnumerableSet for EnumerableSet.UintSet;
 
@@ -151,7 +153,11 @@ contract ScissorStonePaperV2Impl is IScissorStonePaperV1, IGameVersion, PlayerAc
         return ScissorStonePaperStorageV2Lib.getV2().tokenList;
     }
 
-    function _checkOwner() internal view override onlyOwner {}
+    function _rakeStorage() internal view override returns (HouseRake storage) {
+        return ScissorStonePaperStorageV2Lib.getV2().rake;
+    }
+
+    function _checkOwner() internal view override(PlayerAccessV2, HouseRakeV2) onlyOwner {}
 
     function _getProxyStorage() internal pure returns (GameProxyStorage storage s) {
         bytes32 slot = GAME_PROXY_STORAGE_SLOT;
@@ -205,6 +211,7 @@ contract ScissorStonePaperV2Impl is IScissorStonePaperV1, IGameVersion, PlayerAc
         r.status = RoundStatus.Ready;
         r.createBlock = uint64(block.number);
         r.revealDeadline = uint64(block.timestamp) + s.revealWindow;
+        HouseRakeLib.lock(s.rake, id, token);
         s.activeRounds.add(id);
         _addPlayer(id, r, msg.sender, commitment);
         // The house seat: no duplicate check, not indexed in playerActiveRounds.
@@ -409,7 +416,8 @@ contract ScissorStonePaperV2Impl is IScissorStonePaperV1, IGameVersion, PlayerAc
 
     // Decides a round. A creator who did not reveal loses to the house; otherwise the
     // beating choice takes the pot and equal choices are a draw. The house share goes
-    // back to houseBalance; only the creator is paid out.
+    // back to houseBalance; only the creator is paid out. A creator win is raked (SPEC D21):
+    // the creator gets pot - rake (recorded as their payout), the rake stays in houseBalance.
     function _settle(uint256 id, RoundV2 storage r) internal {
         ScissorStonePaperStorageV2 storage s = ScissorStonePaperStorageV2Lib.getV2();
         address creator = r.creator;
@@ -441,7 +449,9 @@ contract ScissorStonePaperV2Impl is IScissorStonePaperV1, IGameVersion, PlayerAc
         }
         emit RoundSettled(id, r.winningChoice, pot);
 
-        s.houseBalance[r.token] += h.payout;
+        uint256 rake = HouseRakeLib.take(s.rake, id, creator, r.token, r.amount, a.payout);
+        a.payout -= rake;
+        s.houseBalance[r.token] += h.payout + rake;
         _payout(id, r.token, creator, a.payout);
     }
 

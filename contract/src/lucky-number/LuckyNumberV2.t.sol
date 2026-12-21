@@ -5,10 +5,13 @@ import "forge-std/Test.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {GameRouterV2} from "../GameRouterV2.sol";
 import {LuckyNumberV2Impl} from "./LuckyNumberV2Impl.sol";
+import {LuckyNumberV2Ext} from "./LuckyNumberV2Ext.sol";
+import {LuckyNumberV2Common} from "./LuckyNumberV2Common.sol";
 import {LuckyNumberStorageV2Lib} from "./LuckyNumberStorageV2.sol";
-import {ILuckyNumberV1} from "./ILuckyNumberV1.sol";
+import {ILuckyNumberV1Types} from "./ILuckyNumberV1.sol";
 import {Pick, Color, RoundStatus, BetOutcome} from "./LuckyNumberStorage.sol";
 import {PlayerAccessV2, ACCESS_DENYLIST, ACCESS_ALLOWLIST} from "../PlayerAccessV2.sol";
+import {HouseRakeLib, HouseRakeV2} from "../HouseRakeV2.sol";
 
 contract LuckyV2Token is ERC20 {
     mapping(address => bool) public blocked;
@@ -63,6 +66,8 @@ contract LuckyV2Reenterer {
 
 // Exposes per-round reservations for the I5 invariant (test only; ABI checks use the real impl).
 contract LuckyNumberV2Harness is LuckyNumberV2Impl {
+    constructor(address extension_) LuckyNumberV2Impl(extension_) {}
+
     function roundReserved(uint256 id, address token) external view returns (uint256) {
         return LuckyNumberStorageV2Lib.get().rounds[id].totals[token].reserved;
     }
@@ -72,6 +77,12 @@ contract LuckyNumberV2Harness is LuckyNumberV2Impl {
     }
 }
 
+// The router's whole ABI (impl + extension, SPEC D20) as one type for the tests; never deployed.
+abstract contract LuckyNumberV2Game is LuckyNumberV2Harness, LuckyNumberV2Ext {
+    // Both halves check the owner (the extension for HouseRakeV2); only for the compiler.
+    function _checkOwner() internal view override(LuckyNumberV2Impl, LuckyNumberV2Ext) {}
+}
+
 // Foundry cheatcode missing from the pinned forge-std Vm interface.
 interface LuckyV2VmEvmVersion {
     function setEvmVersion(string calldata evm) external;
@@ -79,7 +90,7 @@ interface LuckyV2VmEvmVersion {
 
 abstract contract LuckyNumberV2Base is Test {
     GameRouterV2 public router;
-    LuckyNumberV2Harness public game;
+    LuckyNumberV2Game public game;
     LuckyV2Token public token;
 
     address public owner = address(0x1);
@@ -96,9 +107,9 @@ abstract contract LuckyNumberV2Base is Test {
     address constant HISTORY = 0x0000F90827F1C53a10cb7A02335B175320002935;
 
     function _deploy() internal {
-        LuckyNumberV2Harness impl = new LuckyNumberV2Harness();
+        LuckyNumberV2Harness impl = new LuckyNumberV2Harness(address(new LuckyNumberV2Ext()));
         router = new GameRouterV2(address(impl), owner);
-        game = LuckyNumberV2Harness(payable(address(router)));
+        game = LuckyNumberV2Game(payable(address(router)));
         game.initialize();
 
         token = new LuckyV2Token();
@@ -158,7 +169,7 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
 
     // Locks (at betDeadline if earlier) and mines the next block with hash(lockBlock) = e.
     function _lock(uint256 id, bytes32 e) internal {
-        ILuckyNumberV1.RoundView memory r = game.getRound(id);
+        ILuckyNumberV1Types.RoundView memory r = game.getRound(id);
         if (r.lockBlock == 0) {
             if (block.timestamp < r.betDeadline) vm.warp(r.betDeadline);
             game.lock(id);
@@ -204,9 +215,9 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         assertFalse(d || a);
         assertTrue(game.canPlay(alice));
         vm.startPrank(alice);
-        vm.expectRevert(LuckyNumberV2Impl.NotOwner.selector);
+        vm.expectRevert(LuckyNumberV2Common.NotOwner.selector);
         game.setAccessMode(true, true);
-        vm.expectRevert(LuckyNumberV2Impl.NotOwner.selector);
+        vm.expectRevert(LuckyNumberV2Common.NotOwner.selector);
         game.setAccessList(ACCESS_ALLOWLIST, new address[](1), true);
         vm.stopPrank();
     }
@@ -252,7 +263,7 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         assertEq(game.betCutoff(), 15 seconds);
         assertEq(game.roundDuration(), 3 minutes);
         assertEq(game.roundCount(), 0);
-        vm.expectRevert(LuckyNumberV2Impl.AlreadyInitialized.selector);
+        vm.expectRevert(LuckyNumberV2Common.AlreadyInitialized.selector);
         game.initialize();
     }
 
@@ -261,9 +272,9 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         game.setOperator(alice, true);
         assertTrue(game.isOperator(alice));
         vm.prank(alice);
-        vm.expectRevert(LuckyNumberV2Impl.OperatorRoundsDisabled.selector);
+        vm.expectRevert(LuckyNumberV2Common.OperatorRoundsDisabled.selector);
         game.openRound(keccak256("seed"));
-        vm.expectRevert(LuckyNumberV2Impl.OperatorRoundsDisabled.selector);
+        vm.expectRevert(LuckyNumberV2Common.OperatorRoundsDisabled.selector);
         game.openRound(0);
         assertEq(game.roundCount(), 0);
     }
@@ -271,7 +282,7 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
     // ========== virtual round / opening ==========
 
     function test_VirtualRound_SlidesAndIsNotStored() public {
-        (ILuckyNumberV1.RoundView memory r, bool open) = game.getCurrentRound();
+        (ILuckyNumberV1Types.RoundView memory r, bool open) = game.getCurrentRound();
         assertTrue(open);
         assertEq(r.id, 1);
         assertEq(uint8(r.status), uint8(RoundStatus.Open));
@@ -282,13 +293,13 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         assertEq(r.betCount, 0);
 
         vm.warp(block.timestamp + 100);
-        (ILuckyNumberV1.RoundView memory r2,) = game.getCurrentRound();
+        (ILuckyNumberV1Types.RoundView memory r2,) = game.getCurrentRound();
         assertEq(r2.id, 1);
         assertEq(r2.revealTime, r.revealTime + 100);
 
-        vm.expectRevert(LuckyNumberV2Impl.RoundNotFound.selector);
+        vm.expectRevert(LuckyNumberV2Common.RoundNotFound.selector);
         game.getRound(1);
-        vm.expectRevert(LuckyNumberV2Impl.RoundNotFound.selector);
+        vm.expectRevert(LuckyNumberV2Common.RoundNotFound.selector);
         game.getRoundBetIds(1);
         // The empty round's limit: 2x pays out 1x of house money.
         assertEq(game.maxBetAmount(1, Pick.Big, address(token)), HOUSE);
@@ -298,16 +309,16 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
     function test_FirstBet_OpensRound() public {
         uint64 t = uint64(block.timestamp);
         vm.expectEmit(address(game));
-        emit ILuckyNumberV1.RoundOpened(1, bytes32(0), t + 165, t + 180, t + 180 + 5 minutes);
+        emit ILuckyNumberV1Types.RoundOpened(1, bytes32(0), t + 165, t + 180, t + 180 + 5 minutes);
         uint256 betId = _bet(alice, 1, Pick.Big, STAKE);
         assertEq(betId, 1);
         assertEq(game.roundCount(), 1);
-        ILuckyNumberV1.RoundView memory r = game.getRound(1);
+        ILuckyNumberV1Types.RoundView memory r = game.getRound(1);
         assertEq(uint8(r.status), uint8(RoundStatus.Open));
         assertEq(r.betCount, 1);
         assertEq(r.seedHash, 0);
         assertEq(r.betDeadline, t + 165);
-        (ILuckyNumberV1.RoundView memory cur, bool open) = game.getCurrentRound();
+        (ILuckyNumberV1Types.RoundView memory cur, bool open) = game.getCurrentRound();
         assertTrue(open);
         assertEq(cur.id, 1);
         assertEq(cur.betCount, 1);
@@ -337,32 +348,32 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
     }
 
     function test_WrongId_Reverts() public {
-        vm.expectRevert(LuckyNumberV2Impl.RoundNotFound.selector);
+        vm.expectRevert(LuckyNumberV2Common.RoundNotFound.selector);
         _bet(alice, 0, Pick.Big, STAKE);
-        vm.expectRevert(LuckyNumberV2Impl.RoundNotFound.selector);
+        vm.expectRevert(LuckyNumberV2Common.RoundNotFound.selector);
         _bet(alice, 2, Pick.Big, STAKE);
 
         _bet(alice, 1, Pick.Big, STAKE);
         // Round 1 takes bets: nextRoundId + 1 does not open another.
-        vm.expectRevert(LuckyNumberV2Impl.RoundNotFound.selector);
+        vm.expectRevert(LuckyNumberV2Common.RoundNotFound.selector);
         _bet(bob, 2, Pick.Big, STAKE);
 
         vm.warp(game.getRound(1).betDeadline);
-        vm.expectRevert(LuckyNumberV2Impl.BettingClosed.selector);
+        vm.expectRevert(LuckyNumberV2Common.BettingClosed.selector);
         _bet(bob, 1, Pick.Big, STAKE);
-        vm.expectRevert(LuckyNumberV2Impl.RoundNotFound.selector);
+        vm.expectRevert(LuckyNumberV2Common.RoundNotFound.selector);
         _bet(bob, 3, Pick.Big, STAKE);
         _bet(bob, 2, Pick.Big, STAKE);
         assertEq(game.roundCount(), 2);
     }
 
     function test_InvalidBetRevertsWithoutOpening() public {
-        vm.expectRevert(LuckyNumberV2Impl.InvalidPick.selector);
+        vm.expectRevert(LuckyNumberV2Common.InvalidPick.selector);
         _bet(alice, 1, Pick.None, STAKE);
-        vm.expectRevert(abi.encodeWithSelector(LuckyNumberV2Impl.TokenNotAllowed.selector, address(0xdead)));
+        vm.expectRevert(abi.encodeWithSelector(LuckyNumberV2Common.TokenNotAllowed.selector, address(0xdead)));
         vm.prank(alice);
         game.placeBet(1, Pick.Big, address(0xdead), STAKE);
-        vm.expectRevert(LuckyNumberV2Impl.InvalidAmount.selector);
+        vm.expectRevert(LuckyNumberV2Common.InvalidAmount.selector);
         _bet(alice, 1, Pick.Big, 0);
         assertEq(game.roundCount(), 0);
     }
@@ -384,15 +395,15 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
 
     function test_Lock_NoDeadline() public {
         _bet(alice, 1, Pick.Big, STAKE);
-        vm.expectRevert(LuckyNumberV2Impl.BettingStillOpen.selector);
+        vm.expectRevert(LuckyNumberV2Common.BettingStillOpen.selector);
         game.lock(1);
-        vm.expectRevert(LuckyNumberV2Impl.RoundNotFound.selector);
+        vm.expectRevert(LuckyNumberV2Common.RoundNotFound.selector);
         game.lock(2);
         vm.warp(game.getRound(1).revealDeadline + 30 days);
         vm.expectEmit(address(game));
-        emit ILuckyNumberV1.RoundLocked(1, block.number);
+        emit ILuckyNumberV1Types.RoundLocked(1, block.number);
         game.lock(1);
-        vm.expectRevert(LuckyNumberV2Impl.AlreadyLocked.selector);
+        vm.expectRevert(LuckyNumberV2Common.AlreadyLocked.selector);
         game.lock(1);
         // revealDeadline long gone: still revealed normally.
         vm.roll(block.number + 1);
@@ -403,21 +414,21 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
     function test_Reveal_Rules() public {
         _bet(alice, 1, Pick.Big, STAKE);
         vm.warp(game.getRound(1).revealTime);
-        vm.expectRevert(LuckyNumberV2Impl.NotLocked.selector);
+        vm.expectRevert(LuckyNumberV2Common.NotLocked.selector);
         game.reveal(1, 0);
         game.lock(1);
         // Same block as the lock: its hash does not exist yet, not a forfeit.
-        vm.expectRevert(LuckyNumberV2Impl.EntropyUnavailable.selector);
+        vm.expectRevert(LuckyNumberV2Common.EntropyUnavailable.selector);
         game.reveal(1, 0);
-        vm.expectRevert(LuckyNumberV2Impl.RoundNotExpired.selector);
+        vm.expectRevert(LuckyNumberV2Common.RoundNotExpired.selector);
         game.expireRound(1);
         vm.roll(block.number + 1);
         game.reveal(1, 0);
-        vm.expectRevert(LuckyNumberV2Impl.RoundNotOpen.selector);
+        vm.expectRevert(LuckyNumberV2Common.RoundNotOpen.selector);
         game.reveal(1, 0);
-        vm.expectRevert(LuckyNumberV2Impl.RoundNotOpen.selector);
+        vm.expectRevert(LuckyNumberV2Common.RoundNotOpen.selector);
         game.lock(1);
-        vm.expectRevert(LuckyNumberV2Impl.RoundNotFound.selector);
+        vm.expectRevert(LuckyNumberV2Common.RoundNotFound.selector);
         game.reveal(2, 0);
     }
 
@@ -428,7 +439,7 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         vm.warp(game.getRound(1).betDeadline);
         game.lock(1);
         vm.roll(block.number + 1);
-        vm.expectRevert(LuckyNumberV2Impl.RevealTooEarly.selector);
+        vm.expectRevert(LuckyNumberV2Common.RevealTooEarly.selector);
         game.reveal(1, 0);
     }
 
@@ -440,9 +451,9 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         vm.warp(game.getRound(1).revealTime);
         vm.expectEmit(address(game));
         (uint8 n, Color c) = game.computeResult(0, e);
-        emit ILuckyNumberV1.RoundRevealed(1, bytes32(0), e, n, c);
+        emit ILuckyNumberV1Types.RoundRevealed(1, bytes32(0), e, n, c);
         game.reveal(1, keccak256("anything"));
-        ILuckyNumberV1.RoundView memory r = game.getRound(1);
+        ILuckyNumberV1Types.RoundView memory r = game.getRound(1);
         assertEq(uint8(r.status), uint8(RoundStatus.Revealed));
         assertEq(r.seed, 0);
         assertEq(r.entropy, e);
@@ -455,7 +466,7 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         uint256 betId = _bet(alice, 1, Pick.Big, STAKE);
         _reveal(1, Pick.Big);
         assertEq(game.reservedLiquidity(address(token)), 2 * STAKE);
-        ILuckyNumberV1.BetView memory b = game.getBet(betId);
+        ILuckyNumberV1Types.BetView memory b = game.getBet(betId);
         assertEq(uint8(b.outcome), uint8(BetOutcome.Won));
         assertTrue(b.claimable);
         assertEq(b.claimAmount, 2 * STAKE);
@@ -478,6 +489,93 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         assertEq(_claim(betId), 0);
     }
 
+    // ========== house rake (SPEC D21) ==========
+
+    function _setRake(address t, uint16 bps) internal {
+        vm.prank(owner);
+        game.setRakeBps(t, bps);
+    }
+
+    function test_Rake_OwnerOnlyAndCapped() public {
+        assertEq(game.rakeBps(address(token)), 0);
+        vm.prank(alice);
+        vm.expectRevert(LuckyNumberV2Common.NotOwner.selector);
+        game.setRakeBps(address(token), 500);
+        vm.prank(owner);
+        vm.expectRevert(HouseRakeV2.InvalidRakeBps.selector);
+        game.setRakeBps(address(token), 2_001);
+        vm.prank(owner);
+        vm.expectEmit(address(game));
+        emit HouseRakeV2.RakeBpsUpdated(address(token), 2_000);
+        game.setRakeBps(address(token), 2_000);
+        assertEq(game.rakeBps(address(token)), 2_000);
+        assertEq(game.rakeBps(NATIVE), 0, "per token");
+    }
+
+    // 5% of the net win: 9x becomes 8.6x, written into the bet and its reservation.
+    function test_Rake_WinPaysNet() public {
+        _setRake(address(token), 500);
+        uint256 betId = _bet(alice, 1, Pick.Num7, STAKE);
+        uint256 net = STAKE + STAKE * 8 * 95 / 100;
+        uint256 rake = STAKE * 8 * 5 / 100;
+        assertEq(game.getBet(betId).payout, net);
+        assertEq(game.rakeOf(betId), rake);
+        assertEq(game.reservedLiquidity(address(token)), net);
+        _reveal(1, Pick.Num7);
+        uint256 before = token.balanceOf(alice);
+        vm.expectEmit(address(game));
+        emit HouseRakeLib.RakeTaken(betId, alice, address(token), rake);
+        _claim(betId);
+        assertEq(token.balanceOf(alice) - before, net);
+        assertEq(game.rakeTotal(address(token)), rake);
+        // The rake stayed with the house: it lost STAKE * 7.6 instead of STAKE * 8.
+        assertEq(game.availableLiquidity(address(token)), HOUSE - (net - STAKE));
+        _assertSolvent(address(token));
+    }
+
+    function test_Rake_LoserNotCounted() public {
+        _setRake(address(token), 500);
+        uint256 betId = _bet(alice, 1, Pick.Big, STAKE);
+        _reveal(1, Pick.Small);
+        assertEq(_claim(betId), 0);
+        assertEq(game.rakeTotal(address(token)), 0);
+        assertEq(game.availableLiquidity(address(token)), HOUSE + STAKE);
+    }
+
+    // The rate is locked into each bet: changing it later changes neither payout nor rake.
+    function test_Rake_LockedAtBetTime() public {
+        uint256 before0 = _bet(alice, 1, Pick.Big, STAKE);
+        _setRake(address(token), 1_000);
+        uint256 raked = _bet(bob, 1, Pick.Big, STAKE);
+        _setRake(address(token), 0);
+        assertEq(game.getBet(before0).payout, 2 * STAKE);
+        assertEq(game.rakeOf(before0), 0);
+        assertEq(game.getBet(raked).payout, STAKE + STAKE * 9 / 10);
+        assertEq(game.rakeOf(raked), STAKE / 10);
+        _reveal(1, Pick.Big);
+        uint256 a = token.balanceOf(alice);
+        uint256 b = token.balanceOf(bob);
+        _claim(before0);
+        _claim(raked);
+        assertEq(token.balanceOf(alice) - a, 2 * STAKE);
+        assertEq(token.balanceOf(bob) - b, STAKE + STAKE * 9 / 10);
+        assertEq(game.rakeTotal(address(token)), STAKE / 10);
+    }
+
+    // maxBetAmount uses the raked multiplier (9x at 12.34% becomes 8.0128x): that bet fits, and
+    // it is tight (a few units more do not).
+    function test_Rake_MaxBetAmountExact() public {
+        _setRake(address(token), 1_234);
+        uint256 maxAmt = game.maxBetAmount(1, Pick.Num7, address(token));
+        assertEq(maxAmt, HOUSE * 10_000 / 70_128, "raked bets need less house money");
+        token.mint(alice, maxAmt);
+        vm.prank(alice);
+        vm.expectRevert();
+        game.placeBet(1, Pick.Num7, address(token), maxAmt + 3);
+        _bet(alice, 1, Pick.Num7, maxAmt);
+        _assertSolvent(address(token));
+    }
+
     function test_Native_WinAndLose() public {
         uint256 win = _betNative(alice, 1, Pick.Big, 1 ether);
         uint256 lose = _betNative(bob, 1, Pick.Small, 1 ether);
@@ -495,20 +593,20 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
     // ========== forfeit (hash no longer readable) ==========
 
     function _assertForfeited(uint256 id, uint256[] memory betIds) internal {
-        ILuckyNumberV1.RoundView memory r = game.getRound(id);
+        ILuckyNumberV1Types.RoundView memory r = game.getRound(id);
         assertEq(uint8(r.status), uint8(RoundStatus.Revealed));
         assertEq(r.entropy, 0);
         assertEq(r.result, 0);
         assertEq(uint8(r.color), uint8(Color.None));
         assertEq(r.owedBets, 0);
         for (uint256 i = 0; i < betIds.length; i++) {
-            ILuckyNumberV1.BetView memory b = game.getBet(betIds[i]);
+            ILuckyNumberV1Types.BetView memory b = game.getBet(betIds[i]);
             assertEq(uint8(b.outcome), uint8(BetOutcome.Lost));
             assertFalse(b.claimable);
             assertEq(b.claimAmount, 0);
         }
         assertEq(game.claim(betIds), 0);
-        ILuckyNumberV1.RoundView[] memory recent = game.getRecentResults(1);
+        ILuckyNumberV1Types.RoundView[] memory recent = game.getRecentResults(1);
         assertEq(recent[0].id, id);
         assertEq(recent[0].entropy, 0);
     }
@@ -539,7 +637,7 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         game.lock(1);
         vm.roll(block.number + 257);
         vm.expectEmit(address(game));
-        emit LuckyNumberV2Impl.RoundForfeited(1);
+        emit LuckyNumberV2Common.RoundForfeited(1);
         game.reveal(1, 0);
         assertEq(game.reservedLiquidity(address(token)), 0);
         assertEq(game.availableLiquidity(address(token)), HOUSE + 3 * STAKE);
@@ -581,7 +679,7 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         game.lock(1);
         vm.roll(block.number + 8192);
         vm.expectEmit(address(game));
-        emit LuckyNumberV2Impl.RoundForfeited(1);
+        emit LuckyNumberV2Common.RoundForfeited(1);
         game.reveal(1, 0);
         _assertForfeited(1, ids);
     }
@@ -612,7 +710,7 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         uint256 betId = _bet(alice, 1, Pick.Big, STAKE);
         vm.warp(game.getRound(1).revealTime);
         vm.expectEmit(address(game));
-        emit ILuckyNumberV1.RoundLocked(1, block.number);
+        emit ILuckyNumberV1Types.RoundLocked(1, block.number);
         assertEq(_claim(betId), 0);
         uint256 lockBlock = game.getRound(1).lockBlock;
         assertEq(lockBlock, block.number);
@@ -644,7 +742,7 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         vm.expectEmit(address(game));
         bytes32 e = _entropyFor(Pick.Small);
         (uint8 n, Color c) = game.computeResult(0, e);
-        emit ILuckyNumberV1.RoundRevealed(1, bytes32(0), e, n, c);
+        emit ILuckyNumberV1Types.RoundRevealed(1, bytes32(0), e, n, c);
         _bet(bob, 2, Pick.Big, STAKE);
         assertEq(uint8(game.getRound(1).status), uint8(RoundStatus.Revealed));
         assertEq(uint8(game.getBet(lost).outcome), uint8(BetOutcome.Lost));
@@ -720,9 +818,9 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
 
     function test_Expire_IsAdvance() public {
         _bet(alice, 1, Pick.Big, STAKE);
-        vm.expectRevert(LuckyNumberV2Impl.RoundNotExpired.selector);
+        vm.expectRevert(LuckyNumberV2Common.RoundNotExpired.selector);
         game.expireRound(1);
-        vm.expectRevert(LuckyNumberV2Impl.RoundNotFound.selector);
+        vm.expectRevert(LuckyNumberV2Common.RoundNotFound.selector);
         game.expireRound(9);
         assertEq(game.getExpiredRounds().length, 0);
 
@@ -740,7 +838,7 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         vm.roll(block.number + 1);
         assertEq(game.expireRounds(ids), 1); // revealed once, then skipped
         assertEq(uint8(game.getRound(1).status), uint8(RoundStatus.Revealed));
-        vm.expectRevert(LuckyNumberV2Impl.RoundNotExpired.selector);
+        vm.expectRevert(LuckyNumberV2Common.RoundNotExpired.selector);
         game.expireRound(1);
     }
 
@@ -750,17 +848,17 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         vm.prank(owner);
         game.withdrawHouse(address(token), HOUSE, owner);
         assertEq(game.maxBetAmount(1, Pick.Big, address(token)), 0);
-        vm.expectRevert(abi.encodeWithSelector(LuckyNumberV2Impl.InsufficientLiquidity.selector, 0, STAKE));
+        vm.expectRevert(abi.encodeWithSelector(LuckyNumberV2Common.InsufficientLiquidity.selector, 0, STAKE));
         _bet(alice, 1, Pick.Big, STAKE);
         assertEq(game.roundCount(), 0);
-        (ILuckyNumberV1.RoundView memory r,) = game.getCurrentRound();
+        (ILuckyNumberV1Types.RoundView memory r,) = game.getCurrentRound();
         assertEq(r.id, 1);
 
         // Another token still opens the round.
         _betNative(alice, 1, Pick.Big, 1 ether);
         assertEq(game.roundCount(), 1);
         // Once open, a bet on the lighter side needs no house money.
-        vm.expectRevert(abi.encodeWithSelector(LuckyNumberV2Impl.InsufficientLiquidity.selector, 0, STAKE));
+        vm.expectRevert(abi.encodeWithSelector(LuckyNumberV2Common.InsufficientLiquidity.selector, 0, STAKE));
         _bet(bob, 1, Pick.Big, STAKE);
     }
 
@@ -802,11 +900,11 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         assertEq(available, HOUSE - STAKE);
         vm.prank(owner);
         vm.expectRevert(
-            abi.encodeWithSelector(LuckyNumberV2Impl.InsufficientLiquidity.selector, available, available + 1)
+            abi.encodeWithSelector(LuckyNumberV2Common.InsufficientLiquidity.selector, available, available + 1)
         );
         game.withdrawHouse(address(token), available + 1, owner);
         vm.prank(alice);
-        vm.expectRevert(LuckyNumberV2Impl.NotOwner.selector);
+        vm.expectRevert(LuckyNumberV2Common.NotOwner.selector);
         game.withdrawHouse(address(token), 1, alice);
     }
 
@@ -844,17 +942,17 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         vm.prank(owner);
         game.pause();
         // A round taking bets is still reported (as in V1)...
-        (ILuckyNumberV1.RoundView memory r, bool open) = game.getCurrentRound();
+        (ILuckyNumberV1Types.RoundView memory r, bool open) = game.getCurrentRound();
         assertTrue(open);
         assertEq(r.id, 1);
-        vm.expectRevert(LuckyNumberV2Impl.GamePaused.selector);
+        vm.expectRevert(LuckyNumberV2Common.GamePaused.selector);
         _bet(bob, 1, Pick.Big, STAKE);
         // ...but no virtual round once it closes.
         vm.warp(game.getRound(1).betDeadline);
         (r, open) = game.getCurrentRound();
         assertFalse(open);
         assertEq(r.id, 1);
-        vm.expectRevert(LuckyNumberV2Impl.GamePaused.selector);
+        vm.expectRevert(LuckyNumberV2Common.GamePaused.selector);
         _bet(bob, 2, Pick.Big, STAKE);
         // lock, reveal and claim still run.
         _reveal(1, Pick.Big);
@@ -869,7 +967,7 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
     function test_GetCurrentRound_VirtualAfterClose() public {
         _bet(alice, 1, Pick.Big, STAKE);
         vm.warp(game.getRound(1).betDeadline);
-        (ILuckyNumberV1.RoundView memory r, bool open) = game.getCurrentRound();
+        (ILuckyNumberV1Types.RoundView memory r, bool open) = game.getCurrentRound();
         assertTrue(open);
         assertEq(r.id, 2);
         assertEq(r.revealTime, block.timestamp + 180);
@@ -882,18 +980,18 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
         uint256[] memory ids = game.getPlayerBetIds(alice, 0, 10);
         assertEq(ids[0], 2);
         assertEq(ids[1], 1);
-        ILuckyNumberV1.BetView[] memory bets = game.getPlayerBets(alice, 1, 1);
+        ILuckyNumberV1Types.BetView[] memory bets = game.getPlayerBets(alice, 1, 1);
         assertEq(bets[0].id, 1);
         assertEq(uint8(bets[0].outcome), uint8(BetOutcome.Pending));
     }
 
     function test_AdminOnlyOwner() public {
         vm.startPrank(alice);
-        vm.expectRevert(LuckyNumberV2Impl.NotOwner.selector);
+        vm.expectRevert(LuckyNumberV2Common.NotOwner.selector);
         game.setOperator(alice, true);
-        vm.expectRevert(LuckyNumberV2Impl.NotOwner.selector);
+        vm.expectRevert(LuckyNumberV2Common.NotOwner.selector);
         game.setRoundDuration(60);
-        vm.expectRevert(LuckyNumberV2Impl.NotOwner.selector);
+        vm.expectRevert(LuckyNumberV2Common.NotOwner.selector);
         game.pause();
         vm.stopPrank();
     }
@@ -970,7 +1068,7 @@ contract LuckyNumberV2Test is LuckyNumberV2Base {
 // ========== invariants ==========
 
 contract LuckyNumberV2Handler is Test {
-    LuckyNumberV2Harness game;
+    LuckyNumberV2Game game;
     LuckyV2Token token;
     address[3] actors;
     address constant NATIVE = address(0);
@@ -993,7 +1091,7 @@ contract LuckyNumberV2Handler is Test {
     uint256 public nativeBets;
     uint256 public liquidityReverts;
 
-    constructor(LuckyNumberV2Harness game_, LuckyV2Token token_, address[3] memory actors_) {
+    constructor(LuckyNumberV2Game game_, LuckyV2Token token_, address[3] memory actors_) {
         game = game_;
         token = token_;
         actors = actors_;
@@ -1010,7 +1108,7 @@ contract LuckyNumberV2Handler is Test {
 
     function bet(uint256 actorSeed, uint8 pickSeed, bool native, uint256 amount, uint8 idMode) external step {
         address who = actors[actorSeed % 3];
-        (ILuckyNumberV1.RoundView memory cur,) = game.getCurrentRound();
+        (ILuckyNumberV1Types.RoundView memory cur,) = game.getCurrentRound();
         uint256 id = idMode % 8 == 0 ? cur.id + 1 : cur.id; // sometimes a wrong id
         Pick side = Pick(pickSeed % 17 + 1);
         address t = native ? NATIVE : address(token);
@@ -1019,7 +1117,7 @@ contract LuckyNumberV2Handler is Test {
         try game.placeBet{value: native ? amount : 0}(id, side, t, amount) {
             if (native) nativeBets++;
         } catch (bytes memory err) {
-            if (bytes4(err) == LuckyNumberV2Impl.InsufficientLiquidity.selector) liquidityReverts++;
+            if (bytes4(err) == LuckyNumberV2Common.InsufficientLiquidity.selector) liquidityReverts++;
         }
     }
 
@@ -1082,7 +1180,7 @@ contract LuckyNumberV2Handler is Test {
         vm.roll(bn);
         uint256 n = game.roundCount();
         for (uint256 id = 1; id <= n; id++) {
-            ILuckyNumberV1.RoundView memory r = game.getRound(id);
+            ILuckyNumberV1Types.RoundView memory r = game.getRound(id);
             if (r.lockBlock != 0 && !lockSeen[id]) {
                 lockSeen[id] = true;
                 // I3: locked in this block, at or after betDeadline.
@@ -1122,6 +1220,8 @@ contract LuckyNumberV2InvariantTest is LuckyNumberV2Base {
         game.setRoundDuration(40);
         game.setBetCutoff(30);
         game.fundHouse(address(token), 4 * HOUSE);
+        // House rake on the token, none on the native coin (SPEC D21): every invariant holds with both.
+        game.setRakeBps(address(token), 700);
         vm.stopPrank();
         handler = new LuckyNumberV2Handler(game, token, [alice, bob, carol]);
         targetContract(address(handler));
@@ -1140,7 +1240,7 @@ contract LuckyNumberV2InvariantTest is LuckyNumberV2Base {
         assertFalse(handler.finalChanged(), "I4: final round changed");
 
         for (uint256 id = 1; id <= n; id++) {
-            ILuckyNumberV1.RoundView memory r = game.getRound(id);
+            ILuckyNumberV1Types.RoundView memory r = game.getRound(id);
             // I5a: no empty round; I2: never Cancelled.
             assertGt(r.betCount, 0, "I5a: empty round");
             assertTrue(r.status == RoundStatus.Open || r.status == RoundStatus.Revealed, "I2: bad status");
@@ -1164,7 +1264,7 @@ contract LuckyNumberV2InvariantTest is LuckyNumberV2Base {
                 uint256 owed;
                 uint256[] memory ids = game.getRoundBetIds(id);
                 for (uint256 i = 0; i < ids.length; i++) {
-                    ILuckyNumberV1.BetView memory b = game.getBet(ids[i]);
+                    ILuckyNumberV1Types.BetView memory b = game.getBet(ids[i]);
                     if (b.token == t && b.claimable) owed += b.payout;
                 }
                 assertEq(held, owed, "I5: reservation leak");
@@ -1174,7 +1274,7 @@ contract LuckyNumberV2InvariantTest is LuckyNumberV2Base {
 
         // I2: only Won / Lost / Pending.
         for (uint256 b = 1; b <= bets; b++) {
-            ILuckyNumberV1.BetView memory v = game.getBet(b);
+            ILuckyNumberV1Types.BetView memory v = game.getBet(b);
             assertTrue(v.outcome != BetOutcome.Refunded, "I2: refund");
             if (v.outcome == BetOutcome.Pending) {
                 assertEq(uint8(game.getRound(v.roundId).status), uint8(RoundStatus.Open));

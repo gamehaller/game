@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Writes admin-ui/game-v2-bytecode.js (window.GAME_V2_BYTECODE): creation bytecode of the
-# ten V2 impls and GameFactory, compiled with FOUNDRY_PROFILE=deploy (solc 0.8.30,
+# ten V2 impls, the extensions of the split ones (SPEC D20) and GameFactory, compiled with FOUNDRY_PROFILE=deploy (solc 0.8.30,
 # optimizer 200, paris) without auto-detected remappings, keccak256 of each runtime code,
 # and GameFactory's full runtime (it has no immutables: impls are a deploy() argument).
 # deploy.html / admin.html use it to deploy the factory and impls on a chain that lacks them
@@ -20,12 +20,16 @@ export PATH=$HOME/.foundry/bin:$PATH
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 cd "$ROOT/contract"
 
-NAMES=(ScissorStonePaperV2Impl NineAndHalfV2Impl GuessCoinV2Impl LuckyNumberV2Impl SicBoV2Impl BlackjackV2Impl PaiGowV2Impl FruitMachineV2Impl ZhaJinHuaV2Impl NiuniuV2Impl GameFactory)
+NAMES=(ScissorStonePaperV2Impl NineAndHalfV2Impl GuessCoinV2Impl LuckyNumberV2Impl SicBoV2Impl BlackjackV2Impl PaiGowV2Impl FruitMachineV2Impl ZhaJinHuaV2Impl NiuniuV2Impl GameFactory
+       LuckyNumberV2Ext SicBoV2Ext FruitMachineV2Ext)
 SRCS=(src/scissor-stone-paper/ScissorStonePaperV2Impl.sol src/nine-and-half/NineAndHalfV2Impl.sol
       src/guess-coin/GuessCoinV2Impl.sol src/lucky-number/LuckyNumberV2Impl.sol
       src/sic-bo/SicBoV2Impl.sol src/blackjack/BlackjackV2Impl.sol src/pai-gow/PaiGowV2Impl.sol
-      src/fruit-machine/FruitMachineV2Impl.sol src/zha-jin-hua/ZhaJinHuaV2Impl.sol src/niuniu/NiuniuV2Impl.sol src/GameFactory.sol)
+      src/fruit-machine/FruitMachineV2Impl.sol src/zha-jin-hua/ZhaJinHuaV2Impl.sol src/niuniu/NiuniuV2Impl.sol src/GameFactory.sol
+      src/lucky-number/LuckyNumberV2Ext.sol src/sic-bo/SicBoV2Ext.sol src/fruit-machine/FruitMachineV2Ext.sol)
 GAMES=(scissor-stone-paper nine-and-half guess-coin lucky-number sic-bo blackjack pai-gow fruit-machine zha-jin-hua niuniu)   # version() ids, same order
+# Impls split into impl + extension (SPEC D20): the impl's constructor takes the extension's address.
+declare -A EXTENSION=([LuckyNumberV2Impl]=LuckyNumberV2Ext [SicBoV2Impl]=SicBoV2Ext [FruitMachineV2Impl]=FruitMachineV2Ext)
 RELEASES=$ROOT/admin-ui/tools/releases.json
 
 # Each impl's VERSION_* constants must be its newest release in releases.json.
@@ -55,10 +59,13 @@ router=${router:0:${#router}-4-2*16#${router: -4}}
 for n in "${NAMES[@]}"; do
   f=$TMP/out/$n.sol/$n.json
   runtime=$(jq -r .deployedBytecode.object "$f")
-  jq -c --arg n "$n" --arg h "$(cast keccak "$runtime")" --argjson vs "$VERSIONS" '{key: $n, value: ({bytecode: .bytecode.object, runtimeHash: $h}
+  # An impl with an extension has one immutable (the extension's address, zero in this runtime):
+  # pages compare its code apart from those bytes (runtime + immutables) and check the extension.
+  jq -c --arg n "$n" --arg h "$(cast keccak "$runtime")" --argjson vs "$VERSIONS" --arg ext "${EXTENSION[$n]:-}" '{key: $n, value: ({bytecode: .bytecode.object, runtimeHash: $h}
     + ($vs[$n] // {})
-    + (if $n == "GameFactory" then {runtime: .deployedBytecode.object,
-         immutables: [(.deployedBytecode.immutableReferences // {})[][] | [.start, .length]]} else {} end))}' "$f"
+    + (if $n == "GameFactory" or $ext != "" then {runtime: .deployedBytecode.object,
+         immutables: [(.deployedBytecode.immutableReferences // {})[][] | [.start, .length]]} else {} end)
+    + (if $ext != "" then {extension: $ext} else {} end))}' "$f"
 done | jq -s --arg c "$(git rev-parse --short HEAD 2>/dev/null || echo source)" --arg router "$(cast keccak "$router")" \
   --slurpfile rel "$RELEASES" '{
   builtAt: $c,

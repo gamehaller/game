@@ -6,10 +6,12 @@ import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {GameRouterV2} from "../GameRouterV2.sol";
 import {IGameVersion} from "../IGameVersion.sol";
 import {SicBoV2Impl} from "../sic-bo/SicBoV2Impl.sol";
+import {SicBoV2Ext} from "../sic-bo/SicBoV2Ext.sol";
 import {PaiGowV2Impl} from "./PaiGowV2Impl.sol";
 import {PaiGowStorageV2Lib, RoundStatus, BetOutcome} from "./PaiGowStorageV2.sol";
 import {IPaiGowV2, PAI_GOW_GAME_ID} from "./IPaiGowV2.sol";
 import {PlayerAccessV2, ACCESS_DENYLIST, ACCESS_ALLOWLIST} from "../PlayerAccessV2.sol";
+import {HouseRakeLib, HouseRakeV2} from "../HouseRakeV2.sol";
 
 contract PaiGowV2Token is ERC20 {
     mapping(address => bool) public blocked;
@@ -597,12 +599,12 @@ contract PaiGowV2Test is PaiGowV2Base {
         (bytes32 id, uint16 major, uint16 minor, uint16 patch) = game.version();
         assertEq(id, keccak256("game.pai-gow"));
         assertEq(id, PAI_GOW_GAME_ID);
-        assertEq(abi.encode(major, minor, patch), abi.encode(uint16(1), uint16(2), uint16(0)));
+        assertEq(abi.encode(major, minor, patch), abi.encode(uint16(1), uint16(3), uint16(0)));
     }
 
     // GameRouterV2 keeps a pai gow router on pai gow impls (SPEC §5.3).
     function test_Router_RejectsOtherGame() public {
-        SicBoV2Impl sicBo = new SicBoV2Impl();
+        SicBoV2Impl sicBo = new SicBoV2Impl(address(new SicBoV2Ext()));
         vm.prank(owner);
         vm.expectRevert(
             abi.encodeWithSelector(
@@ -865,6 +867,96 @@ contract PaiGowV2Test is PaiGowV2Base {
         uint256 before = token.balanceOf(bob);
         _claim(b);
         assertEq(token.balanceOf(bob) - before, STAKE * 195 / 100);
+    }
+
+    // ========== house rake (SPEC D21) ==========
+
+    function _setRake(address t, uint16 bps) internal {
+        vm.prank(owner);
+        game.setRakeBps(t, bps);
+    }
+
+    function test_Rake_OwnerOnlyAndCapped() public {
+        assertEq(game.rakeBps(address(token)), 0);
+        vm.prank(alice);
+        vm.expectRevert(PaiGowV2Impl.NotOwner.selector);
+        game.setRakeBps(address(token), 500);
+        vm.prank(owner);
+        vm.expectRevert(HouseRakeV2.InvalidRakeBps.selector);
+        game.setRakeBps(address(token), 2_001);
+        vm.prank(owner);
+        vm.expectEmit(address(game));
+        emit HouseRakeV2.RakeBpsUpdated(address(token), 2_000);
+        game.setRakeBps(address(token), 2_000);
+        assertEq(game.rakeBps(address(token)), 2_000);
+        assertEq(game.rakeBps(NATIVE), 0, "per token");
+    }
+
+    // 5% of the net win: 2x becomes 1.95x, written into the bet and its reservation.
+    function test_Rake_WinPaysNet() public {
+        _setRake(address(token), 500);
+        uint256 betId = _bet(alice, 1, STAKE);
+        uint256 net = STAKE + STAKE * 95 / 100;
+        assertEq(game.getBet(betId).payout, net);
+        assertEq(game.rakeOf(betId), STAKE * 5 / 100);
+        assertEq(game.reservedLiquidity(address(token)), net);
+        _reveal(1, true);
+        uint256 before = token.balanceOf(alice);
+        vm.expectEmit(address(game));
+        emit HouseRakeLib.RakeTaken(betId, alice, address(token), STAKE * 5 / 100);
+        _claim(betId);
+        assertEq(token.balanceOf(alice) - before, net);
+        assertEq(game.rakeTotal(address(token)), STAKE * 5 / 100);
+        // The rake stayed with the house: it lost STAKE * 0.95 instead of STAKE.
+        assertEq(game.availableLiquidity(address(token)), HOUSE - STAKE * 95 / 100);
+        _assertSolvent(address(token));
+    }
+
+    function test_Rake_LoserNotCounted() public {
+        _setRake(address(token), 500);
+        uint256 betId = _bet(alice, 1, STAKE);
+        _reveal(1, false);
+        assertEq(_claim(betId), 0);
+        assertEq(game.rakeTotal(address(token)), 0);
+        assertEq(game.availableLiquidity(address(token)), HOUSE + STAKE);
+    }
+
+    // The rate is locked into each bet: changing it later changes neither payout nor rake.
+    function test_Rake_LockedAtBetTime() public {
+        uint256 before0 = _bet(alice, 1, STAKE);
+        _setRake(address(token), 1_000);
+        uint256 raked = _bet(bob, 1, STAKE);
+        _setRake(address(token), 0);
+        assertEq(game.getBet(before0).payout, 2 * STAKE);
+        assertEq(game.rakeOf(before0), 0);
+        assertEq(game.getBet(raked).payout, STAKE + STAKE * 9 / 10);
+        assertEq(game.rakeOf(raked), STAKE / 10);
+        _reveal(1, true);
+        uint256 a = token.balanceOf(alice);
+        uint256 b = token.balanceOf(bob);
+        _claim(before0);
+        _claim(raked);
+        assertEq(token.balanceOf(alice) - a, 2 * STAKE);
+        assertEq(token.balanceOf(bob) - b, STAKE + STAKE * 9 / 10);
+        assertEq(game.rakeTotal(address(token)), STAKE / 10);
+    }
+
+    // maxBetAmount uses the raked multiplier and stays exact: that bet fits, one unit more does not.
+    function test_Rake_MaxBetAmountExact() public {
+        vm.prank(owner);
+        game.setMultiplierBps(19_400);
+        _setRake(address(token), 1_234);
+        _bet(bob, 1, STAKE);
+        uint256 m = HouseRakeLib.netMultiplier(19_400, 1_234);
+        uint256 free = game.availableLiquidity(address(token));
+        uint256 maxAmt = game.maxBetAmount(1, address(token));
+        assertGt(maxAmt, free * 10_000 / 9_400, "raked bets need less house money");
+        assertEq(maxAmt, ((free + 1) * 10_000 - 1) / (m - 10_000));
+        vm.prank(alice);
+        vm.expectRevert();
+        game.placeBet(1, address(token), maxAmt + 1);
+        _bet(alice, 1, maxAmt);
+        _assertSolvent(address(token));
     }
 
     // ========== forfeit (hash no longer readable) ==========
@@ -1437,6 +1529,8 @@ contract PaiGowV2InvariantTest is PaiGowV2Base {
         game.setRoundDuration(40);
         game.setBetCutoff(30);
         game.fundHouse(address(token), 4 * HOUSE);
+        // House rake on the token, none on the native coin (SPEC D21): every invariant holds with both.
+        game.setRakeBps(address(token), 700);
         vm.stopPrank();
         handler = new PaiGowV2Handler(game, token, [alice, bob, carol]);
         targetContract(address(handler));

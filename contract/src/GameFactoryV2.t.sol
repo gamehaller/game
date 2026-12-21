@@ -12,12 +12,15 @@ import {GuessCoinV2Impl} from "./guess-coin/GuessCoinV2Impl.sol";
 import {IGuessCoinV1} from "./guess-coin/IGuessCoinV1.sol";
 import {Side, BetOutcome} from "./guess-coin/GuessCoinStorage.sol";
 import {LuckyNumberV2Impl} from "./lucky-number/LuckyNumberV2Impl.sol";
+import {LuckyNumberV2Ext} from "./lucky-number/LuckyNumberV2Ext.sol";
 import {SicBoV2Impl} from "./sic-bo/SicBoV2Impl.sol";
+import {SicBoV2Ext} from "./sic-bo/SicBoV2Ext.sol";
 import {IGameVersion} from "./IGameVersion.sol";
 import {BlackjackV2Impl} from "./blackjack/BlackjackV2Impl.sol";
 import {PaiGowV2Impl} from "./pai-gow/PaiGowV2Impl.sol";
 import {IPaiGowV2} from "./pai-gow/IPaiGowV2.sol";
 import {FruitMachineV2Impl} from "./fruit-machine/FruitMachineV2Impl.sol";
+import {FruitMachineV2Ext} from "./fruit-machine/FruitMachineV2Ext.sol";
 import {ZhaJinHuaV2Impl} from "./zha-jin-hua/ZhaJinHuaV2Impl.sol";
 import {ZjhOutcome} from "./zha-jin-hua/ZhaJinHuaStorageV2.sol";
 import {NiuniuV2Impl} from "./niuniu/NiuniuV2Impl.sol";
@@ -40,6 +43,11 @@ interface ITokenPrereqs {
 // End to end with the real V2 impls: one-tx deploy through the factory, then a full
 // round played with the main wallet signing only the bet and a second address (the
 // frontend's shadow wallet) doing everything else.
+// A fruit machine router's whole ABI (impl + extension, SPEC D20) as one type; never deployed.
+abstract contract FruitMachineV2Router is FruitMachineV2Impl, FruitMachineV2Ext {
+    function _checkOwner() internal view override(FruitMachineV2Impl, FruitMachineV2Ext) {}
+}
+
 contract GameFactoryV2Test is Test {
     address constant NATIVE = address(0);
 
@@ -53,11 +61,11 @@ contract GameFactoryV2Test is Test {
         impls[uint256(GameFactory.GameKind.ScissorStonePaper)] = address(new ScissorStonePaperV2Impl());
         impls[uint256(GameFactory.GameKind.NineAndHalf)] = address(new NineAndHalfV2Impl());
         impls[uint256(GameFactory.GameKind.GuessCoin)] = address(new GuessCoinV2Impl());
-        impls[uint256(GameFactory.GameKind.LuckyNumber)] = address(new LuckyNumberV2Impl());
-        impls[uint256(GameFactory.GameKind.SicBo)] = address(new SicBoV2Impl());
+        impls[uint256(GameFactory.GameKind.LuckyNumber)] = address(new LuckyNumberV2Impl(address(new LuckyNumberV2Ext())));
+        impls[uint256(GameFactory.GameKind.SicBo)] = address(new SicBoV2Impl(address(new SicBoV2Ext())));
         impls[uint256(GameFactory.GameKind.Blackjack)] = address(new BlackjackV2Impl());
         impls[uint256(GameFactory.GameKind.PaiGow)] = address(new PaiGowV2Impl());
-        impls[uint256(GameFactory.GameKind.FruitMachine)] = address(new FruitMachineV2Impl());
+        impls[uint256(GameFactory.GameKind.FruitMachine)] = address(new FruitMachineV2Impl(address(new FruitMachineV2Ext())));
         impls[uint256(GameFactory.GameKind.ZhaJinHua)] = address(new ZhaJinHuaV2Impl());
         impls[uint256(GameFactory.GameKind.Niuniu)] = address(new NiuniuV2Impl());
         factory = new GameFactory();
@@ -95,8 +103,10 @@ contract GameFactoryV2Test is Test {
         ];
         // Minor and patch per game, same order (every game added the access lists of SPEC D17
         // in its next minor: v1.1.0, the fruit machine v1.3.0 after its game balance in v1.1.0
-        // and adjustable odds in v1.2.0; then the token list of SPEC D19: v1.2.0, fruit v1.4.0).
-        uint16[10] memory minors = [uint16(2), 2, 2, 2, 2, 2, 2, 4, 2, 2];
+        // and adjustable odds in v1.2.0; then the token list of SPEC D19: v1.2.0, fruit v1.4.0;
+        // then lucky number, sic bo and the fruit machine split into impl + extension, SPEC D20;
+        // then the house rake of SPEC D21 in every game).
+        uint16[10] memory minors = [uint16(3), 3, 3, 4, 4, 3, 3, 6, 3, 3];
         uint16[10] memory patches = [uint16(0), 0, 0, 0, 0, 0, 0, 0, 0, 0];
         for (uint256 i = 0; i < impls.length; i++) {
             (bytes32 game, uint16 major, uint16 minor, uint16 patch) =
@@ -358,14 +368,14 @@ contract GameFactoryV2Test is Test {
     // wallet and paid to the player.
     function test_FruitMachine_DeployWithSetup() public {
         GameFactory.Call[] memory setup = new GameFactory.Call[](5);
-        setup[0] = _call(abi.encodeCall(FruitMachineV2Impl.setMinStake, (NATIVE, 0.01 ether)), 0);
-        setup[1] = _call(abi.encodeCall(FruitMachineV2Impl.setMaxSymbolStake, (NATIVE, 0.05 ether)), 0);
-        setup[2] = _call(abi.encodeCall(FruitMachineV2Impl.setMaxStake, (NATIVE, 0.2 ether)), 0);
-        setup[3] = _call(abi.encodeCall(FruitMachineV2Impl.setTokenAllowed, (NATIVE, true)), 0);
-        setup[4] = _call(abi.encodeCall(FruitMachineV2Impl.fundHouse, (NATIVE, 20 ether)), 20 ether);
+        setup[0] = _call(abi.encodeCall(FruitMachineV2Ext.setMinStake, (NATIVE, 0.01 ether)), 0);
+        setup[1] = _call(abi.encodeCall(FruitMachineV2Ext.setMaxSymbolStake, (NATIVE, 0.05 ether)), 0);
+        setup[2] = _call(abi.encodeCall(FruitMachineV2Ext.setMaxStake, (NATIVE, 0.2 ether)), 0);
+        setup[3] = _call(abi.encodeCall(FruitMachineV2Ext.setTokenAllowed, (NATIVE, true)), 0);
+        setup[4] = _call(abi.encodeCall(FruitMachineV2Ext.fundHouse, (NATIVE, 20 ether)), 20 ether);
         vm.prank(operator);
         address router = factory.deploy{value: 20 ether}(GameFactory.GameKind.FruitMachine, impls[uint256(GameFactory.GameKind.FruitMachine)], setup);
-        FruitMachineV2Impl game = FruitMachineV2Impl(router);
+        FruitMachineV2Router game = FruitMachineV2Router(payable(router));
         assertEq(GameRouterV2(payable(router)).owner(), operator);
         assertTrue(game.isTokenAllowed(NATIVE));
         assertEq(game.maxSymbolStake(NATIVE), 0.05 ether);
