@@ -9,6 +9,7 @@ window.GAME_V2_BYTECODE = {
         {
           "version": "1.3.0",
           "date": "2026-12-18",
+          "minGameUi": "1.0.0",
           "changes": [
             "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
             "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
@@ -72,6 +73,7 @@ window.GAME_V2_BYTECODE = {
         {
           "version": "1.3.0",
           "date": "2026-12-18",
+          "minGameUi": "1.0.0",
           "changes": [
             "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
             "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
@@ -135,6 +137,7 @@ window.GAME_V2_BYTECODE = {
         {
           "version": "1.3.0",
           "date": "2026-12-18",
+          "minGameUi": "1.0.0",
           "changes": [
             "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
             "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
@@ -190,6 +193,7 @@ window.GAME_V2_BYTECODE = {
         {
           "version": "1.4.0",
           "date": "2026-12-18",
+          "minGameUi": "1.0.0",
           "changes": [
             "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
             "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
@@ -254,6 +258,7 @@ window.GAME_V2_BYTECODE = {
         {
           "version": "1.4.0",
           "date": "2026-12-18",
+          "minGameUi": "1.0.0",
           "changes": [
             "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
             "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
@@ -318,6 +323,7 @@ window.GAME_V2_BYTECODE = {
         {
           "version": "1.3.0",
           "date": "2026-12-18",
+          "minGameUi": "1.0.0",
           "changes": [
             "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
             "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
@@ -359,6 +365,7 @@ window.GAME_V2_BYTECODE = {
         {
           "version": "1.3.0",
           "date": "2026-12-18",
+          "minGameUi": "1.0.0",
           "changes": [
             "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
             "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
@@ -401,6 +408,7 @@ window.GAME_V2_BYTECODE = {
         {
           "version": "1.6.0",
           "date": "2026-12-18",
+          "minGameUi": "1.0.0",
           "changes": [
             "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
             "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
@@ -470,6 +478,7 @@ window.GAME_V2_BYTECODE = {
         {
           "version": "1.3.0",
           "date": "2026-12-18",
+          "minGameUi": "1.0.0",
           "changes": [
             "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
             "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",
@@ -511,6 +520,7 @@ window.GAME_V2_BYTECODE = {
         {
           "version": "1.3.0",
           "date": "2026-12-18",
+          "minGameUi": "1.0.0",
           "changes": [
             "添加庄家抽水（SPEC D21）：只抽玩家赢的净利（派彩 − 玩家投入），平手、退款、流局、输都不抽；抽到的钱留在庄家资金。费率每个代币各自设置：setRakeBps(token, bps)，单位是净利的万分之一，默认 0（不抽），最高 2000（20%）。",
             "费率在钱进来时锁定，之后改费率只影响新的下注／新开的局。前端查询：rakeBps(token) 目前费率、rakeBpsOf(id) 这局锁定的费率、rakeOf(id) 这注／这局的抽水金额、rakeTotal(token) 累计抽水；每笔有抽水的派彩发 RakeTaken(id, player, token, amount)。原有的 payout 字段与事件都是抽水后的净额。",

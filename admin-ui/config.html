@@ -488,15 +488,16 @@ const copy = (id) => navigator.clipboard.writeText($(id).value).then(() => toast
 $("copyConfig").onclick = () => copy("configOut");
 $("copyGameConfig").onclick = () => copy("gameConfigOut");
 $("copyEnv").onclick = () => copy("envOut");
-// One-click deploy of the public game-ui. Copy first: the new tab takes focus and the clipboard
+// One-click deploy of the thin shell (game-ui-shell, SPEC D22 §7.4.2): each build downloads the signed
+// game-ui release, so the operator's copy follows our updates (the game-ui/ sources would not). Copy first: the new tab takes focus and the clipboard
 // API refuses an unfocused page.
 const GAME_UI_REPO = "https://github.com/gamehaller/game";
 const DEPLOY_URL = {
   deployVercel: "https://vercel.com/new/clone?" + new URLSearchParams({
-    "repository-url": GAME_UI_REPO, "root-directory": "game-ui", "project-name": "game-hall",
+    "repository-url": GAME_UI_REPO, "root-directory": "game-ui-shell", "project-name": "game-hall",
     env: "GAME_CONFIG", envDescription: "游戏页设定产生的一行 config.json", envLink: location.protocol === "https:" ? new URL("config.html", location.href).href : "https://gamehaller.github.io/game/config.html",
   }),
-  deployCloudflare: "https://deploy.workers.cloudflare.com/?url=" + GAME_UI_REPO + "/tree/main/game-ui",
+  deployCloudflare: "https://deploy.workers.cloudflare.com/?url=" + GAME_UI_REPO + "/tree/main/game-ui-shell",
 };
 for (const id of Object.keys(DEPLOY_URL)) $(id).onclick = () => { copy("gameConfigOut"); window.open(DEPLOY_URL[id], "_blank", "noopener"); };
 
