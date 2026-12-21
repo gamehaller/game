@@ -1,0 +1,19 @@
+{
+  "name": "game-ui",
+  "version": "1.0.1",
+  "released": "2026-12-21",
+  "tarball": "game-ui-1.0.1.tar.gz",
+  "sha256": "791de6a1b468dff6989fcc7d3f8eb6f4937867fdc96827e06b30e4735a254bdd",
+  "source": {
+    "gamehall": "20186ef6ffddedd1c6886bd0067dfb97ba9d36e3"
+  },
+  "minShell": 1,
+  "contracts": {
+    "tested": {}
+  },
+  "changes": [
+    "修正游戏页不停重整：部分钱包在页面载入时会送出一次 chainChanged，原本被当成切链而重整，现在只记录不重整",
+    "自动重整 10 秒内最多一次，超过改在页面顶端显示「钱包网络或账号已变更，请刷新页面」与刷新按钮",
+    "玩家在钱包真的切换网络或账号时，仍会自动重整一次"
+  ]
+}
