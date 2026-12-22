@@ -440,6 +440,7 @@
   "本浏览器没有本局的出拳与seed": "This browser has no move/seed for this round, so reveal is impossible. Import a backup.",
   "本浏览器没有本局的 seed": "This browser has no seed for this round, so it cannot be revealed.",
   "钱包已连接": "Wallet connected",
+  "钱包状态已变更，请手动刷新页面": "Your wallet changed. Please refresh the page.",
   "连接钱包后显示余额": "Connect wallet to see balance",
   "余额": "Balance",
   "余额查询失败": "Balance query failed",
