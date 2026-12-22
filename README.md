@@ -71,6 +71,8 @@ game-ui/               游戏页面的原始码（Vue 3 + Vite），官方由它
 game-ui-shell/         营运方一键部署（Vercel、Cloudflare）的游戏页：建置时下载官方签章的发布包，见 game-ui-shell/README.md
 ```
 
+游戏页的版本、各版变更与合约相容关系见**发布说明** [game-ui/CHANGELOG.md](game-ui/CHANGELOG.md)。
+
 ### 合约
 
 需要 [Foundry](https://book.getfoundry.sh/)。

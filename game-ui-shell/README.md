@@ -30,6 +30,7 @@
 ## 日常更新
 
 运营后台「游戏页」会显示目前版本（网站的 `/version.json`）与最新稳定版。有新版时按「更新游戏页」，等它显示完成。
+各版本改了什么、合约需要哪一版，见**发布说明** [game-ui/CHANGELOG.md](../game-ui/CHANGELOG.md)。
 合约也有新版时，先更新游戏页，再到「全部游戏一起升级」升级合约。
 
 没有设 Deploy Hook 时，也可以到平台后台手动重新建置（Vercel：Deployments → Redeploy；Cloudflare：Deployments → Retry build）。

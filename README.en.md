@@ -33,6 +33,8 @@ game-ui/               source of the game pages (Vue 3 + Vite); we build, sign a
 game-ui-shell/         the game pages operators deploy with one click (Vercel, Cloudflare): each build downloads the signed release; see game-ui-shell/README.en.md
 ```
 
+Game page versions, what changed in each and which contract releases need which version: see the **release notes** [game-ui/CHANGELOG.md](game-ui/CHANGELOG.md) (Simplified Chinese).
+
 ## Contracts
 
 Requires [Foundry](https://book.getfoundry.sh/).

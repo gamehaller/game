@@ -5,6 +5,8 @@
 The player-facing pages: the lobby and tables of nine on-chain games, a static Vue 3 + Vite site.
 The chain, RPC, contract addresses and betting tokens are read at runtime from `config.json` at the site root, so switching chains or adding games needs no code change and no rebuild.
 
+Releases, their dates and which contract releases need which version: see the **release notes** [CHANGELOG.md](CHANGELOG.md) (Simplified Chinese).
+
 Games: guess the coin, lucky number, sic bo (draws); rock paper scissors, nine and a half, blackjack, pai gow, niuniu (versus the house); classic fruit machine.
 
 ## One-click deploy

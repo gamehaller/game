@@ -30,6 +30,7 @@ Updating the game pages needs no code change and no merge: **a rebuild is the up
 ## Updating
 
 The operator pages' Game pages view shows the current version (the site's `/version.json`) and the latest stable release. When there is a new one, press Update game pages and wait until it says done.
+What changed in each version, and which contract releases need which: see the **release notes** [game-ui/CHANGELOG.md](../game-ui/CHANGELOG.md) (Simplified Chinese).
 When the contracts have a new release too, update the game pages first, then upgrade the contracts under Upgrade all games.
 
 Without a Deploy Hook you can rebuild on the platform yourself (Vercel: Deployments → Redeploy; Cloudflare: Deployments → Retry build).
