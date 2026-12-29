@@ -33,6 +33,11 @@
   <div id="needWallet" class="banner info">先连接钱包，并在钱包切到要部署的链。</div>
 
   <div id="main" class="hidden">
+    <section class="card" id="mineCard">
+      <h2>这个钱包的游戏</h2>
+      <div id="finder"></div>
+    </section>
+
     <section class="card">
       <h2><span class="step">1</span>链与 Factory</h2>
       <table class="kv">
@@ -177,10 +182,29 @@ async function connect() {
   st.shown = true;
   loadHashInfo();
   await findFactory();
+  startFinder(); // in the background: nothing below waits for it
   await findImpls();
   st.job = G.lsGet(jobKey(), null);
   if (st.job) renderJob();
   renderPlan();
+}
+
+// The games this wallet already owns (G.gameFinder). Its explorer address is the page's own field.
+function startFinder() {
+  st.finder = G.gameFinder(st.w, { explorer: () => $("explorerInput").value.trim() });
+  G.finderPanel($("finder"), st.finder, { list: true, onError: (m) => toast(m, true), onAdded: () => toast("已加入") });
+  st.finder.onChange(useFoundFactory);
+  if (st.explorerTyped) st.finder.setExplorer($("explorerInput").value); else st.finder.refresh();
+}
+// A factory found again saves deploying another one, unless a deployment is already under way.
+async function useFoundFactory(s) {
+  const busy = () => st.factory || st.factoryErr || st.running || (st.job && st.job.state !== "done");
+  const f = !s.loading && s.factories.find((x) => x.current);
+  if (!f || busy()) return;
+  const v = await G.verifyFactory(st.w.provider, f.address).catch(() => null);
+  if (!v?.ok || busy()) return;
+  useFactory(f.address);
+  findImpls();
 }
 
 async function loadHashInfo() {
@@ -233,7 +257,7 @@ function useFactory(address) {
   st.factoryErr = false;
   G.lsSet(`gameops_factory:${st.w.chainId}`, st.factory.address);
   $("factoryInfo").innerHTML = `<span class="mono">${esc(st.factory.address)}</span> <span class="ok">✓ 已验证</span>
-    <div class="hint">合约 code 与本页内附的 GameFactory 逐字节相同。</div>`;
+    <div class="hint">合约 code 与本页内附的 GameFactory 相同（只略过不会执行的 metadata hash）。</div>`;
   $("factoryActions").classList.add("hidden");
   renderPlan();
 }
@@ -377,6 +401,9 @@ $("gamePanes").onclick = (e) => {
   renderGameParams(); renderPlan();
   toast("已套用到其他已选游戏");
 };
+// On a chain not built in, this address is also where the games are looked up; the lookup takes it
+// out of what is saved below when it is another chain's (G.gameFinder setExplorer).
+$("explorerInput").onchange = () => { if (!G.CHAINS[st.w.chainId]) { st.explorerTyped = true; st.finder?.setExplorer($("explorerInput").value); } };
 $("rpcInput").oninput = () => { G.lsSet(`gameops_rpc:${st.w.chainId}`, $("rpcInput").value.trim()); $("chainMetaInfo").textContent = ""; $("chainMetaInfo").className = "hint"; };
 // Display fields of the generated config (blank = the page's chain list, else nothing).
 function displayFields() {
@@ -583,6 +610,7 @@ async function runJob() {
     }
     j.state = "done"; saveJob();
     toast("部署完成");
+    st.finder?.refresh();
   } catch (e) {
     const s = j.steps.find((x) => x.status !== "done");
     if (s) { s.status = s.tx ? "sent" : "failed"; s.error = G.errMsg(e); }
@@ -653,7 +681,7 @@ async function runStep(j, s) {
     const ev = rc.logs.map((l) => { try { return l.address.toLowerCase() === j.factory.toLowerCase() ? FACTORY_IFACE.parseLog(l) : null; } catch { return null; } }).find((x) => x?.name === "GameDeployed");
     if (!ev) throw new Error("找不到 GameDeployed 事件");
     j.routers[a] = ev.args.router; s.result = ev.args.router;
-    rememberRouter(a, ev.args.router, rc.blockNumber);
+    rememberRouter(a, ev.args.router, rc.blockNumber, rc.hash);
   } else if (kind === "approve") {
     const t = j.config.tokens.find((t) => t.address === b);
     const erc = new ethers.Contract(b, G.ERC20_ABI, signer);
@@ -669,12 +697,12 @@ async function runStep(j, s) {
   }
 }
 
-// The admin page lists these under 我的游戏.
-function rememberRouter(key, router, block) {
+// Read by G.gameFinder (all three pages). tx: where its GameDeployed log is.
+function rememberRouter(key, router, block, tx) {
   const k = `gameops_routers:${st.w.chainId}`;
   const list = G.lsGet(k, []).filter((r) => r.router.toLowerCase() !== router.toLowerCase());
-  list.unshift({ key, router, owner: st.w.account, block, tokens: st.job.config.tokens.map((t) => t.address), at: Date.now() });
-  G.lsSet(k, list.slice(0, 50));
+  list.unshift({ key, router, owner: st.w.account, block, tx, tokens: st.job.config.tokens.map((t) => t.address), at: Date.now() });
+  G.lsSet(k, list.slice(0, 500)); // shared by every wallet used in this browser
 }
 
 function renderResults() {

@@ -32,8 +32,10 @@
   // themselves talk to the chain through the wallet. rpcs: well-known free public RPCs offered as
   // one-click choices for that field (checked 2026-12-15: answer eth_chainId and allow any origin).
   // Arbitrum is left out on purpose: its block.number is the L1 block, the draw games need L2 blocks.
+  // logsApi: a Blockscout whose API a browser can call without a key, asked by gameFinder for the
+  // wallet's deployments (checked 2026-12-29; Ethereum's allows 10 requests per window). None for BSC.
   const CHAINS = {
-    1: { name: "Ethereum", symbol: "ETH", rpc: "", explorer: "https://etherscan.io",
+    1: { name: "Ethereum", symbol: "ETH", rpc: "", explorer: "https://etherscan.io", logsApi: "https://eth.blockscout.com",
       rpcs: ["https://ethereum-rpc.publicnode.com", "https://1rpc.io/eth", "https://eth.drpc.org"] },
     56: { name: "BNB Smart Chain", symbol: "BNB", rpc: "", explorer: "https://bscscan.com",
       rpcs: ["https://bsc-dataseed.bnbchain.org", "https://bsc-rpc.publicnode.com", "https://1rpc.io/bnb"] },
@@ -224,6 +226,73 @@
   const OLDER_FACTORIES = {};
   // Impls no GameDeployed names (still checked by code hash before use), per chain id.
   const KNOWN_IMPLS = {};
+  // Builds of GameFactory and the impls that count as ours when listing a wallet's games (gameFinder),
+  // besides the bundled ones; never used to choose what to deploy. Written by tools/known-code.js from
+  // the git history of game-v2-bytecode.js (the last column is the commit), not from any chain.
+  const KNOWN_CODE = [
+    ["ScissorStonePaperV2Impl", "1.0.0", 14964, [[14921, 32]], "0x36c837b72919f0857018662f28e275bad79d70b2901d4af525669040c16eabca", "f6bd193"],
+    ["NineAndHalfV2Impl", "1.0.0", 16129, [[16086, 32]], "0x7ffe7e9d91e4c36400b126b1ef78e5d91ea5a390953aa3ffa17fcecbf279a134", "f6bd193"],
+    ["GuessCoinV2Impl", "1.0.0", 18103, [[18060, 32]], "0x1dc4bf6751df8ca84e78dbb7aa530e2f618345381afbb515bc45332ff6b4452e", "f6bd193"],
+    ["LuckyNumberV2Impl", "1.0.0", 20431, [[20388, 32]], "0x474234874b3dad9adac0eef933fe03b091332584dfb5a4160ea14d6a7ced5295", "f6bd193"],
+    ["SicBoV2Impl", "1.0.0", 22303, [[22260, 32]], "0x635cd45dca4c1bf0fc719101b9d6e59694b17c0d42e5ee0bb10c4c105ff96d6c", "f6bd193"],
+    ["GameFactory", "", 2943, [[838, 32], [902, 32], [966, 32], [1030, 32], [1069, 32], [2847, 32], [2900, 32]], "0x73d2004690e29059ce2ef4485786db2ea8877d9a753fc2d379641c9e9d53189f", "f6bd193"],
+    ["ScissorStonePaperV2Impl", "1.0.1", 15061, [[15018, 32]], "0x5f6d2342b88c955eae44adbbb0245e7771e65eb4ffe8541c872d1efee4217269", "d40b4c1"],
+    ["NineAndHalfV2Impl", "1.0.1", 16242, [[16199, 32]], "0x896284efd627f43d3abc36ba7a85593db647f6248ba44bb540ef13b3db6ab7a7", "d40b4c1"],
+    ["GuessCoinV2Impl", "1.0.1", 18200, [[18157, 32]], "0x1daf11c29aab5470f26759b866fab101f36feacd32509780900d1a842ba50137", "d40b4c1"],
+    ["LuckyNumberV2Impl", "1.0.1", 20528, [[20485, 32]], "0x3bad0a9c48b5d39f15ed4cbf160ae1ee57ee7152244fb45d65e048bf35332b48", "d40b4c1"],
+    ["SicBoV2Impl", "1.0.1", 22400, [[22357, 32]], "0xfc14eff0602268a98f55df9e853fa373ad6add4f5cda70cfed5d8c7c56174f56", "d40b4c1"],
+    ["GameFactory", "", 3631, [[838, 32], [902, 32], [966, 32], [1030, 32], [1069, 32], [3535, 32], [3588, 32]], "0x817d4a680695062fe2857b0876d14173227d06d3ee06542da0770dfbb00b8dd1", "d40b4c1"],
+    ["ScissorStonePaperV2Impl", "1.0.2", 15713, [[15670, 32]], "0xc457730363a97cb6648d1cbd30fde141b7990bd2248b8e4df1ed94a8b7058301", "69dfd03"],
+    ["NineAndHalfV2Impl", "1.0.2", 16839, [[16796, 32]], "0x2dd498b0820876d7e581e1ea6f0d2fcf50f6fcfa9f42976ff75af845f17e35a2", "69dfd03"],
+    ["BlackjackV2Impl", "1.0.0", 14923, [[14880, 32]], "0xad8262ace8f33dbee1b2765aeeb4b53c18f8648ce440272a6ed49706628cf601", "69dfd03"],
+    ["GameFactory", "", 3695, [[838, 32], [902, 32], [966, 32], [1030, 32], [1094, 32], [1133, 32], [3599, 32], [3652, 32]], "0x7a0aa3689a2a7878c0e92025bcac69acd5f8324cd6b85e5b82ff21725945706a", "69dfd03"],
+    ["PaiGowV2Impl", "1.0.0", 18101, [[18058, 32]], "0x950909a81311abce6edc1fddc55c3f71ac386556ffc8c46a385f07c2d97b25d9", "50d3e42"],
+    ["GameFactory", "", 3759, [[838, 32], [902, 32], [966, 32], [1030, 32], [1094, 32], [1158, 32], [1197, 32], [3663, 32], [3716, 32]], "0x060919fa29103910e5fff7eda61aaa4aa26d3a976cc90997d8eff89292bf3ce2", "50d3e42"],
+    ["FruitMachineV2Impl", "1.2.0", 21404, [[21361, 32]], "0x3e4cbc62416c5a6b98929bf6883d15663629162a2ec6680b5a2b17bf9e2ed614", "0fb95f2"],
+    ["GameFactory", "", 3823, [[838, 32], [902, 32], [966, 32], [1030, 32], [1094, 32], [1158, 32], [1222, 32], [1261, 32], [3727, 32], [3780, 32]], "0x023a660740a27a5061ef2a03b40cf9903c4111b0fb5a6c7f70d67061699c3975", "0fb95f2"],
+    ["ZhaJinHuaV2Impl", "1.0.0", 13924, [[13881, 32]], "0x666aa5bd946ac19eeaec2e93293ed3fb1acfa611c88b225c051139eee4067100", "bd2daef"],
+    ["GameFactory", "", 3887, [[838, 32], [902, 32], [966, 32], [1030, 32], [1094, 32], [1158, 32], [1222, 32], [1286, 32], [1325, 32], [3791, 32], [3844, 32]], "0x3e93306909362bf5567c93a537feeda1a1f8a211d7ca855598ce2d568fa63faa", "bd2daef"],
+    ["ScissorStonePaperV2Impl", "1.1.0", 16974, [[16931, 32]], "0x7cd2623a5bd9d33651deaee28e9a3b0e4c888e042149e0ed800766619ecb8a99", "3b0ee3c"],
+    ["NineAndHalfV2Impl", "1.1.0", 18036, [[17993, 32]], "0x09edadf85a2a991dc5805b697ffcefefa1ecc2f2357d1507f360cc5e79f951ad", "3b0ee3c"],
+    ["GuessCoinV2Impl", "1.1.0", 19383, [[19340, 32]], "0x8af987d782ac4147f48364b5d92f2ec10d325b8877b5f20c258331cb2deee277", "3b0ee3c"],
+    ["LuckyNumberV2Impl", "1.1.0", 21714, [[21671, 32]], "0x6840c376ab8fb1329b02d31eb28b01f513f8f47bfab6d489d46538cf70b9d318", "3b0ee3c"],
+    ["SicBoV2Impl", "1.1.0", 23564, [[23521, 32]], "0x8a74b3fd85b58382c4ca52c11e206f405e00882e01d8b5f0b166469322820ff1", "3b0ee3c"],
+    ["BlackjackV2Impl", "1.1.0", 16093, [[16050, 32]], "0x66bde40b4d04d1c5b2d95bee9b1673d8eacc22a602120c17587333fd1467124c", "3b0ee3c"],
+    ["PaiGowV2Impl", "1.1.0", 19321, [[19278, 32]], "0x6896b89a8cc2c628b7346a1809e40651b64807fce4d934a55049f68dd08a998c", "3b0ee3c"],
+    ["FruitMachineV2Impl", "1.3.0", 22655, [[22612, 32]], "0x79bd1b01434feb4b8ca8568954426e8f9579e248c48adf2d95a6242acc78ac36", "3b0ee3c"],
+    ["ZhaJinHuaV2Impl", "1.1.0", 15112, [[15069, 32]], "0xa81af7589a8c3060a55864b73aab3cc02440b86a52017feeea27d664c90b9aa0", "3b0ee3c"],
+    ["NiuniuV2Impl", "1.1.0", 14394, [[14351, 32]], "0xfd0f5337c36fd0f039f31ce6fc95c631c64e9d658c21e1114693959640e03064", "6dfa051"],
+    ["GameFactory", "", 4280, [[4184, 32], [4237, 32]], "0x98ec0274b7a0fda288826494d2bcedd849dd7629b4afeb74aa33f701bfec4160", "6dfa051"],
+    ["ScissorStonePaperV2Impl", "1.2.0", 17383, [[17340, 32]], "0x1a594b6af46effee37876043909adac2c9a2d6c8df3922ab84e4049c83e726c6", "25f8fc0"],
+    ["NineAndHalfV2Impl", "1.2.0", 18429, [[18386, 32]], "0xe5cc88e0e8de4c1e4bfecf37dc671614e4abb19131583640ddb5c279e9c43c1d", "25f8fc0"],
+    ["GuessCoinV2Impl", "1.2.0", 19754, [[19711, 32]], "0x167d54612aa47cc51e79b72eb0736608f1b5fc5e3c8369abb50b2545f2d75a95", "25f8fc0"],
+    ["LuckyNumberV2Impl", "1.2.0", 22085, [[22042, 32]], "0x7af906b360a3ebbf79f84dba06f81be809aeb53d5d5a88d4d5900feecc783e9b", "25f8fc0"],
+    ["SicBoV2Impl", "1.2.0", 23935, [[23892, 32]], "0x04bbc78d2751bede2f71605036054fcf937bbe7aa86c25371b542603b6dc52b2", "25f8fc0"],
+    ["BlackjackV2Impl", "1.2.0", 16475, [[16432, 32]], "0xd9d64b7c4d4e96d43ff97e35312ff1acd34c843d609eb2b8bacdc3edb066ddeb", "25f8fc0"],
+    ["PaiGowV2Impl", "1.2.0", 19692, [[19649, 32]], "0xa83598167fee06d0361fc36023ef5544c54cf4d46ecfdbf3d115ab917bd3460e", "25f8fc0"],
+    ["FruitMachineV2Impl", "1.4.0", 23053, [[23010, 32]], "0xc9fcd9c2e41b95c85c5d642b796ea0f0c17d2cbcaffa985647d18a4145f92415", "25f8fc0"],
+    ["ZhaJinHuaV2Impl", "1.2.0", 15494, [[15451, 32]], "0xf20a44c675541ec1295fffc51fe2af0f996bdd429809ca0bf3b6153536602203", "25f8fc0"],
+    ["NiuniuV2Impl", "1.2.0", 14776, [[14733, 32]], "0xf9fd7356854d348f4a1db313178f29cfc8a3975fb83b235a42481caedf4fd598", "25f8fc0"],
+    ["LuckyNumberV2Impl", "1.3.0", 12042, [[441, 32], [721, 32], [11999, 32]], "0x4f15fdf8ec137ded6bdba69518ad825524758425542351c2c95d0d76b6da3c92", "d7e194f", "0x94cd2e9769c028a3a8d3a956ee6f3187ab7b5657e4bc462e89d3c7d2ba979e1a"],
+    ["SicBoV2Impl", "1.3.0", 13493, [[333, 32], [645, 32], [13450, 32]], "0xd0aa98d3398179a5cdb277d25dd567bc00b8e832e6fee2ebd25fee82c853fa51", "d7e194f", "0x66b933e1c6a699af725d06b7f8ca833d5db47332cede0851c60a0c2f6c610796"],
+    ["FruitMachineV2Impl", "1.5.0", 12743, [[289, 32], [491, 32], [12700, 32]], "0x4548587ca86fef334de55b5a9739d4be29fd0983529893d3bdea8fddf4681523", "d7e194f", "0x93e907e1736d6faf914a0b148d56340c407875222280ae9f9a851c49be6dc0d8"],
+    ["LuckyNumberV2Ext", "", 14433, [[14390, 32]], "0x94cd2e9769c028a3a8d3a956ee6f3187ab7b5657e4bc462e89d3c7d2ba979e1a", "d7e194f"],
+    ["SicBoV2Ext", "", 15633, [[15590, 32]], "0x66b933e1c6a699af725d06b7f8ca833d5db47332cede0851c60a0c2f6c610796", "d7e194f"],
+    ["FruitMachineV2Ext", "", 16804, [[16761, 32]], "0x93e907e1736d6faf914a0b148d56340c407875222280ae9f9a851c49be6dc0d8", "d7e194f"],
+    ["ScissorStonePaperV2Impl", "1.3.0", 18455, [[18412, 32]], "0x4a211d15d8803b5c67c2cb9046716053fc5317a380827d537a32d3e38ade5cd7", "b9b615d"],
+    ["NineAndHalfV2Impl", "1.3.0", 19476, [[19433, 32]], "0xf59ccfb33f6e01df64daee206d725cf720368ba310fc43c3ded4df433e5b4cfb", "b9b615d"],
+    ["GuessCoinV2Impl", "1.3.0", 20889, [[20846, 32]], "0x72dd99329f8d7ec38eb8398109f3dd7b4b4ea136e9947002cf1c91338e2dfa1d", "b9b615d"],
+    ["LuckyNumberV2Impl", "1.4.0", 12521, [[441, 32], [721, 32], [12478, 32]], "0x4e4a184b67523ad5a1f97f3bdf58e199fada9b06d586f3ea785b00f5c77ca04d", "b9b615d", "0x17d322998e14d4b68fd87da4c862f048d301dd9142d1f473f0f641874e37622e"],
+    ["SicBoV2Impl", "1.4.0", 13973, [[333, 32], [645, 32], [13930, 32]], "0xc6507f46ede13a26991b07e2b8783889cc505122b0a896ace7aaf311b8cd15c3", "b9b615d", "0x4e4badafdd8666a5f0c973ff63b08af2b26126574b0fdd17a59e95080f9aeb7b"],
+    ["BlackjackV2Impl", "1.3.0", 17489, [[17446, 32]], "0x074c7d56fe7ca9eb5248b0f9946e096406f7a5b75db2e6389ff7d52eaf525c3b", "b9b615d"],
+    ["PaiGowV2Impl", "1.3.0", 20808, [[20765, 32]], "0x22a4bc3f1d853cbbe14d2048a46ba748e71dabca261b187b5f2ed7b7d5038107", "b9b615d"],
+    ["FruitMachineV2Impl", "1.6.0", 13148, [[289, 32], [491, 32], [13105, 32]], "0xe60199d2627b22c7d6286a84fea745afd7d9152c7a0ae22fdf0c11d2f41be54b", "b9b615d", "0x1c617267344f6f3947dc023024cc884f417bed4677e2118b44ad105d9c974e34"],
+    ["ZhaJinHuaV2Impl", "1.3.0", 16559, [[16516, 32]], "0x20c2303118bdef2f451acdb6cc0ed840188d25e1ba19022d185749cf81a3b097", "b9b615d"],
+    ["NiuniuV2Impl", "1.3.0", 15861, [[15818, 32]], "0x52e013e96428a7a773b39ef86bf5c58f2e09327a11f94afc32c1d459b7193434", "b9b615d"],
+    ["LuckyNumberV2Ext", "", 15242, [[15199, 32]], "0x17d322998e14d4b68fd87da4c862f048d301dd9142d1f473f0f641874e37622e", "b9b615d"],
+    ["SicBoV2Ext", "", 16490, [[16447, 32]], "0x4e4badafdd8666a5f0c973ff63b08af2b26126574b0fdd17a59e95080f9aeb7b", "b9b615d"],
+    ["FruitMachineV2Ext", "", 17539, [[17496, 32]], "0x1c617267344f6f3947dc023024cc884f417bed4677e2118b44ad105d9c974e34", "b9b615d"],
+  ];
   const HISTORY = "0x0000F90827F1C53a10cb7A02335B175320002935"; // EIP-2935
 
   const FACTORY_ABI = [
@@ -548,21 +617,34 @@
     return tail <= code.length ? code.subarray(0, code.length - tail) : code;
   }
 
-  // A factory is trusted only if its runtime equals the bundled GameFactory apart from the
-  // metadata tail (copying over any immutable slots, none today): then deploy() is exactly the
+  // Where the 32-byte source hashes of the CBOR metadata are in a runtime of ours (hex). GameFactory has
+  // two: its own tail and the one in the GameRouterV2 creation code it embeds. They only hash the
+  // sources and never run. Always taken from the bundled code, never from the code being checked.
+  function metadataHashes(hex) {
+    const re = /a2646970667358221220[0-9a-f]{64}64736f6c6343[0-9a-f]{6}0033/g, out = [];
+    for (let m; (m = re.exec(hex));) if (m.index % 2 === 0) out.push(m.index / 2 - 1 + 10); else re.lastIndex = m.index + 1;
+    return out;
+  }
+  // Why a runtime code is not the bundled GameFactory (null when it is).
+  function factoryDiff(hex, want) {
+    const code = ethers.getBytes(hex), ref = ethers.getBytes(want.runtime);
+    if (code.length !== ref.length) return "合约 code 和本页内附的 GameFactory 不同（长度不符）";
+    const spliced = new Uint8Array(ref);
+    for (const [start, len] of [...(want.immutables || []), ...metadataHashes(want.runtime).map((s) => [s, 32])]) spliced.set(code.subarray(start, start + len), start);
+    return ethers.hexlify(spliced) === ethers.hexlify(code) ? null : "合约 code 和本页内附的 GameFactory 不同";
+  }
+
+  // A factory is trusted for deploying only if its runtime equals the bundled GameFactory apart from
+  // the metadata source hashes (and any immutable slots, none today): then deploy() is exactly the
   // audited code path. It checks only the impl's game, so which impl to deploy behind a router
   // is the page's job (findImpl: bundled code only).
   async function verifyFactory(provider, address) {
     if (!ethers.isAddress(address)) return { ok: false, reason: "地址格式不正确" };
     const bc = await loadBytecode();
-    const want = bc.contracts.GameFactory;
-    const code = ethers.getBytes(await provider.getCode(address));
-    if (!code.length) return { ok: false, reason: "这个地址在目前的链上没有合约" };
-    const ref = ethers.getBytes(want.runtime);
-    if (code.length !== ref.length) return { ok: false, reason: "合约 code 和本页内附的 GameFactory 不同（长度不符）" };
-    const spliced = new Uint8Array(ref);
-    for (const [start, len] of want.immutables || []) spliced.set(code.subarray(start, start + len), start);
-    if (ethers.hexlify(withoutMetadata(spliced)) !== ethers.hexlify(withoutMetadata(code))) return { ok: false, reason: "合约 code 和本页内附的 GameFactory 不同" };
+    const code = await provider.getCode(address);
+    if (code === "0x") return { ok: false, reason: "这个地址在目前的链上没有合约" };
+    const reason = factoryDiff(code, bc.contracts.GameFactory);
+    if (reason) return { ok: false, reason };
     return { ok: true, builtAt: bc.builtAt };
   }
 
@@ -749,9 +831,11 @@
     const signer = await provider.getSigner();
     const account = await signer.getAddress();
     const chainId = Number((await provider.getNetwork()).chainId);
-    eth.on?.("accountsChanged", () => location.reload());
-    eth.on?.("chainChanged", () => location.reload());
-    return { eth, provider, signer, account, chainId };
+    const w = { eth, provider, signer, account, chainId };
+    const changed = () => { w.stale = true; location.reload(); }; // stale: a lookup still running must not write (gameFinder)
+    eth.on?.("accountsChanged", changed);
+    eth.on?.("chainChanged", changed);
+    return w;
   }
 
   async function hashWindow(provider) {
@@ -876,6 +960,521 @@
     return need;
   }
 
+  // ---------- 找回游戏: the games this wallet owns, without relying on this browser's records ----------
+  // One finder per connected wallet, shared by deploy.html, config.html and admin.html: it owns the
+  // list, the write-back to localStorage and the rules; pages only render it (SPEC §7.5).
+  //
+  //   1. Leads (never trusted): this browser's records, one block explorer request, the factories'
+  //      CREATE addresses (nonce), addresses typed in.
+  //   2. Every lead is read again through the wallet's own RPC. A router is "verified" only when
+  //        - its GameDeployed log, in a receipt of that RPC, was emitted by a factory whose code is a
+  //          known build, in a transaction this wallet itself sent to that factory, and names this
+  //          wallet as owner;
+  //        - owner() is this wallet now, and implementation() is a known build.
+  //      owner() and today's code alone prove nothing: a genuine router can have been pointed at
+  //      another impl, had its storage rewritten, been pointed back and handed over.
+  //   3. Anything else this wallet owns is listed as "unconfirmed" with the reason, never picked
+  //      automatically. Routers it no longer owns are left out.
+  // A failed read never removes anything: it is said in state.problems.
+  const T_DEPLOYED = ethers.id("GameDeployed(uint8,address,address,address)");
+  const FOUND_TTL = 10 * 60e3;  // one explorer request per chain and wallet in this time (or 重新查询)
+  const MAX_LEADS = 300;        // transactions read from an explorer reply, and routers read per factory
+  const EXPLORER_ROWS = 1000;   // Blockscout returns at most this many logs
+  const FIND_IFACE = new ethers.Interface(ROUTER_ABI);
+  const same = (a, b) => typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+  const isHash = (h) => typeof h === "string" && /^0x[0-9a-f]{64}$/i.test(h);
+  const topicOf = (a) => ethers.zeroPadValue(a, 32).toLowerCase();
+  const addressIn = (topic) => (isHash(topic) && /^0x0{24}/.test(topic) ? ethers.getAddress("0x" + topic.slice(26)) : null);
+
+  // The known build (KNOWN_CODE entry) this runtime code is, or null. What is ignored comes from the
+  // entry, not from the code being checked.
+  function knownBuild(hex) {
+    const size = (hex.length - 2) / 2;
+    let bytes;
+    for (const e of KNOWN_CODE) {
+      if (e[2] !== size) continue;
+      bytes ||= ethers.getBytes(hex);
+      const b = new Uint8Array(bytes);
+      for (const [s, l] of e[3]) b.fill(0, s, s + l);
+      if (ethers.keccak256(b) === e[4]) return e;
+    }
+    return null;
+  }
+
+  // The block explorer whose Blockscout-style API is asked for this chain: { url, builtin }, null when
+  // there is none, { bad: true } when the address given cannot be used. Chains of CHAINS only use their
+  // logsApi; any other chain the explorer typed in, or the one Chainlist gave. Https only (http for this machine).
+  function explorerApi(chainId, typed) {
+    const c = CHAINS[Number(chainId)], raw = c ? c.logsApi : typed;
+    if (!raw) return null;
+    try {
+      const u = new URL(String(raw).trim()), local = /^(localhost|127\.0\.0\.1)$/.test(u.hostname);
+      if ((u.protocol !== "https:" && !(local && u.protocol === "http:")) || u.username || u.password) return { bad: true };
+      return { url: u.origin + u.pathname.replace(/\/+$/, "") + "/", builtin: !!c };
+    } catch { return { bad: true }; }
+  }
+  const isLink = (s) => { try { const u = new URL(String(s).trim()); return /^https?:$/.test(u.protocol) && !u.username && !u.password; } catch { return false; } };
+  // One request: the hashes of the transactions whose GameDeployed names `account` as owner. Throws
+  // on anything that is not a clear answer (other: true when the reply is not that of such an API at
+  // all, else it may work later); an empty answer is only the exact "No logs found" shape. The hashes
+  // are leads: nothing else of the reply is used.
+  async function askExplorer(api, account) {
+    const u = new URL("api", api.url);
+    for (const [k, v] of Object.entries({ module: "logs", action: "getLogs", fromBlock: "0", toBlock: "latest", topic0: T_DEPLOYED, topic3: topicOf(account), topic0_3_opr: "and" })) u.searchParams.set(k, v);
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 15000);
+    const badShape = (other = true) => Object.assign(new Error("区块浏览器回应的格式不对"), { other });
+    let j;
+    try {
+      const r = await fetch(u, { signal: ctl.signal, cache: "no-store", credentials: "omit" });
+      if (r.status === 429) throw new Error("区块浏览器限制查询次数，请过几分钟再试");
+      if (!r.ok) throw new Error(`区块浏览器回应 HTTP ${r.status}`);
+      j = await r.json().catch((e) => { if (e?.name === "AbortError") throw e; throw badShape(); });
+    } catch (e) {
+      if (e?.name === "AbortError") throw new Error("区块浏览器逾时没有回应");
+      throw e instanceof TypeError ? new Error("连不上区块浏览器") : e;
+    } finally { clearTimeout(timer); }
+    const rows = j?.result;
+    if (!Array.isArray(rows)) throw badShape(String(j?.status) !== "0"); // status "0": its own error message, e.g. a rate limit
+    if (!rows.length) {
+      if (/^no (logs|records) found$/i.test(String(j.message || "").trim())) return { txs: [], full: false };
+      throw badShape(String(j.status) !== "0");
+    }
+    const txs = [...new Set(rows.map((r) => r?.transactionHash).filter(isHash).map((h) => h.toLowerCase()))];
+    if (!txs.length) throw badShape();
+    return { txs: txs.slice(-MAX_LEADS), full: txs.length > MAX_LEADS || rows.length >= EXPLORER_ROWS };
+  }
+
+  // Whether a failed call looks like the contract's own refusal (the EVM reverted) and not like a node,
+  // network or wallet problem. A guess from the nested errors wallets and ethers build, so it only decides
+  // whether to ask again, what to say and which reason to show; never whether a game stays listed.
+  // Clear evidence is code 3, a message of a failed execution, or revert data that is not empty. A sign of
+  // a node problem outweighs all of it, and an error too deep or too large to read to the end is no revert.
+  const EVM_FAILED = /execution reverted|transaction reverted|vm exception while processing|vm execution error|invalid opcode|bad instruction|(bad|invalid) jump|stack underflow|out of gas/i;
+  const REVERTED_FIRST = /^\W*(error: *)?(vm exception while processing transaction: *)?(execution |transaction )?revert(ed)?\b/i; // a reason given after it may say anything
+  const NODE_FAILED = /header not found|missing trie node|block not found|unknown block|pruned|rate.?limit|too many requests|limit exceeded|timed? ?out|aborted|not available|unavailable|connection|network|failed to fetch|overloaded/i;
+  function isRevert(error) {
+    const get = (o, k) => { try { return o[k]; } catch { return undefined; } };
+    const seen = new Set();
+    let revert = false, level = [error];
+    for (let depth = 0; level.length; depth++) {
+      const next = [];
+      for (const x of level) {
+        const plain = typeof x === "string"; // some wallets give the inner error as text
+        if (!plain && (!x || typeof x !== "object" || seen.has(x))) continue;
+        if (depth >= 12 || seen.size >= 100) return false; // more than any wallet nests (two of its layers inside ethers' own are 7 deep)
+        const code = plain ? undefined : get(x, "code"), data = plain ? undefined : get(x, "data");
+        // ethers calls every failed eth_call a CALL_EXCEPTION, a node that is down too: its words are not the node's.
+        const message = plain ? x : code === "CALL_EXCEPTION" ? "" : get(x, "message"), text = typeof message === "string" ? message : "";
+        if (code === -32005 || code === 429) return false; // limits
+        if (REVERTED_FIRST.test(text)) revert = true;
+        else if (NODE_FAILED.test(text)) return false;
+        else if (EVM_FAILED.test(text)) revert = true;
+        if (code === 3 || (typeof data === "string" && /^0x([0-9a-f]{2})+$/i.test(data))) revert = true;
+        if (!plain) { seen.add(x); next.push(data, ...["error", "info", "originalError", "cause"].map((k) => get(x, k))); }
+      }
+      level = next;
+    }
+    return revert;
+  }
+
+  // Reads for one run: at most 6 at a time, each with a time limit and one retry; code is read once
+  // per address. Whatever is not the kind of value asked for throws, so nobody can take it for an answer.
+  function reader(provider) {
+    let busy = 0;
+    const queue = [], codes = new Map(), blocks = new Map();
+    const slot = async (fn) => {
+      if (busy >= 6) await new Promise((r) => queue.push(r)); else busy++;
+      try { return await fn(); } finally { if (queue.length) queue.shift()(); else busy--; }
+    };
+    const once = (method, params, ms) => {
+      let timer;
+      return Promise.race([provider.send(method, params), new Promise((_, no) => { timer = setTimeout(() => no(new Error("节点逾时没有回应")), ms); })]).finally(() => clearTimeout(timer));
+    };
+    const send = (method, params) => slot(() => once(method, params, 15000).catch((e) => { if (isRevert(e)) throw e; return once(method, params, 15000); }));
+    const memo = (map, k, fn) => { if (!map.has(k)) map.set(k, fn().catch((e) => { map.delete(k); throw e; })); return map.get(k); };
+    return {
+      provider, send,
+      // Logs of the whole chain: many nodes refuse or never answer, so tried once and outside the 6 places.
+      allLogs: (address, topics) => once("eth_getLogs", [{ address, fromBlock: "0x0", toBlock: "latest", topics }], 12000),
+      code: (a) => memo(codes, a.toLowerCase(), async () => { const c = await send("eth_getCode", [a, "latest"]); if (typeof c !== "string" || !/^0x([0-9a-f]{2})*$/i.test(c)) throw new Error("节点回应的格式不对"); return c; }),
+      // The address a view function returns; throws when there is none. `refused` on the error: it was the
+      // contract that gave none (it reverted, or returned something else), as far as one can tell.
+      async address(to, fn) {
+        const refused = () => Object.assign(new Error("合约没有正常回答"), { refused: true });
+        let r;
+        try { r = await send("eth_call", [{ to, data: FIND_IFACE.encodeFunctionData(fn) }, "latest"]); } catch (e) { throw isRevert(e) ? refused() : e; }
+        if (typeof r !== "string") throw new Error("节点回应的格式不对");
+        const a = addressIn(r);
+        if (!a) throw refused();
+        return a;
+      },
+      time: (n) => memo(blocks, n, async () => Number((await send("eth_getBlockByNumber", ["0x" + n.toString(16), false])).timestamp)),
+    };
+  }
+  // Whether the code at an address is a GameFactory build we know (this page's, or an earlier one).
+  async function factoryBuild(rd, a) {
+    const code = await rd.code(a);
+    if (code === "0x") return { known: false, current: false };
+    const current = !factoryDiff(code, (await loadBytecode()).contracts.GameFactory);
+    return { known: current || knownBuild(code)?.[0] === "GameFactory", current };
+  }
+  // { game, version } of an impl whose code is a known build (with the extension it was released with), or null.
+  async function implBuild(rd, a) {
+    const code = await rd.code(a);
+    if (code === "0x") return null;
+    const e = knownBuild(code), name = e ? e[0] : await bundledNameOf(rd.provider, code); // a new build is bundled before it is in KNOWN_CODE
+    const game = GAMES.find((g) => g.impl === name);
+    if (!game) return null;
+    if (!e) return { game, version: (await loadBytecode()).contracts[name].version };
+    if (e[6]) {
+      const words = e[3].slice(0, -1).map(([s, l]) => ethers.dataSlice(code, s, s + l)); // the last ignored range is the metadata hash
+      const ext = words.every((w) => w === words[0]) ? addressIn(words[0]) : null;
+      if (!ext || knownBuild(await rd.code(ext))?.[4] !== e[6]) return null;
+    }
+    return { game, version: e[1] };
+  }
+
+  const REASONS = {
+    rpc: "节点读取失败，可以重新查询",
+    contract: "合约没有正常回答 owner 或 implementation，可以重新查询",
+    factory: "建立它的 GameFactory 不是已知版本",
+    deployer: "部署当时的 owner 不是这个钱包（是别人转来的）",
+    sender: "部署交易不是由这个钱包直接送给 GameFactory",
+    missing: "查不到部署纪录，无法确认是不是这个钱包部署的",
+    impl: "目前的游戏合约不是已知版本",
+  };
+  const routersKey = (id) => `gameops_routers:${id}`;
+  const factoriesKey = (id) => `gameops_factories:${id}`;
+  const validRecords = (id) => { const l = lsGet(routersKey(id), []); return Array.isArray(l) ? l.filter((r) => r && typeof r.router === "string" && ethers.isAddress(r.router)) : []; };
+  const validAddresses = (l) => (Array.isArray(l) ? l : [l]).filter((a) => typeof a === "string" && ethers.isAddress(a)).map((a) => ethers.getAddress(a));
+
+  // The game to use for `key` without asking: the newest verified one, or null. Only this decides
+  // what config.html picks by itself.
+  function pickVerified(games, key) {
+    return games.filter((g) => g.key === key && g.status === "verified").sort((a, b) => (b.ts ?? -1) - (a.ts ?? -1))[0] || null;
+  }
+
+  // Why a game is left out of admin.html's 全部游戏一起升级 (a REASONS key), null when it goes along:
+  // a verified one, or this wallet's own deployment of which only the transaction cannot be found
+  // (nodes without old logs). Anything else, one not checked yet included, stays out.
+  function upgradeHold(g) {
+    if (g.status === "verified" || (g.status === "unconfirmed" && g.own && g.reason === "missing")) return null;
+    return g.reason || "rpc";
+  }
+  // Whether a gameops_routers record is this wallet's own deployment from this browser's deploy.html:
+  // that always records its tokens; the lookup marks what it found, and the 从链上查询 of older
+  // versions wrote no tokens.
+  const ownRecord = (r, me) => !!r && same(r.owner, me) && !r.found && Array.isArray(r.tokens) && r.tokens.length > 0;
+
+  // w: connectWallet's result (or { provider, account, chainId } for reading only).
+  // explorer: () => the explorer address in the page's own field, if it has one.
+  // state: { loading, done, games, factories, problems, api, empty }
+  //   games: [{ router, key, status: "pending" | "verified" | "unconfirmed", reason, version, factory, tx, block, ts, own }]
+  //          own: this wallet deployed it from this browser (ownRecord)
+  //   factories: [{ address, current }] known GameFactory builds; problems: why the list may be incomplete.
+  function gameFinder(w, { explorer = () => "" } = {}) {
+    const id = w.chainId, me = ethers.getAddress(w.account), foundKey = `gameops_found:${id}:${me.toLowerCase()}`;
+    const subs = [];
+    let chosen = ""; // the explorer address typed in on this page
+    const displayKey = `gameops_display:${id}`, wrong = new Set(); // addresses found to be another chain's, or unusable
+    let lastGood = lsGet(displayKey, {})?.explorerUrl; // what a wrong one typed over it gives way to
+    const explorerUrlOf = (u) => explorerApi(id, u)?.url || String(u).trim();
+    const f = { state: { loading: false, done: false, games: [], factories: [], problems: [], api: null, empty: false }, w, refresh, add, onChange(fn) { subs.push(fn); }, setExplorer,
+      wrongExplorer: (u) => wrong.has(explorerUrlOf(u)) };
+    // First paint: this browser's records of this wallet, not confirmed yet.
+    f.state.games = validRecords(id).filter((r) => same(r.owner, me)).map((r) => ({ router: ethers.getAddress(r.router), key: r.key || null, status: "pending", reason: null,
+      block: r.block ?? null, tx: r.tx || null, ts: r.at ? Math.floor(r.at / 1000) : null, own: ownRecord(r, me) }));
+    const set = (s) => { f.state = { ...f.state, ...s }; for (const fn of subs) fn(f.state); };
+    // The wallet still is on the chain and account this finder was made for. Everything written is
+    // written right after this check, under the keys of that chain and account.
+    async function sameWallet() {
+      if (w.stale) return false;
+      if (!w.eth) return true;
+      try {
+        const [c, a] = await Promise.all([w.eth.request({ method: "eth_chainId" }), w.eth.request({ method: "eth_accounts" })]);
+        return !w.stale && Number(c) === id && same(a?.[0], me);
+      } catch { return false; }
+    }
+    let running = null, again = false;
+    function refresh({ force = false } = {}) {
+      if (running) { again ||= force; return running; }
+      set({ loading: true });
+      running = (async () => {
+        do {
+          const f0 = force || again; again = false;
+          let next;
+          try { next = await run(f0); } catch (e) { console.warn("gameFinder", e); next = { problems: [errMsg(e)] }; }
+          set(next);
+        } while (again);
+      })().finally(() => { running = null; set({ loading: false, done: true }); });
+      return running;
+    }
+
+    async function run(force) {
+      if (!(await sameWallet())) return { problems: ["钱包或链已经切换，请重新整理页面"] };
+      const rd = reader(w.provider), problems = new Set(), events = new Map(); // router -> its GameDeployed logs
+      const records = new Map(validRecords(id).map((r) => [r.router.toLowerCase(), r]));
+      const before = new Map(f.state.games.map((g) => [g.router.toLowerCase(), g])); // shown now: kept when it cannot be read
+
+      // ---- leads: the explorer (one request), or its last answer ----
+      let typed = chosen || explorer() || lsGet(displayKey, {})?.explorerUrl;
+      if (!CHAINS[id] && !typed) typed = (await chainMeta(id, { genesis: await genesisOf(w.provider) }).catch(() => null))?.explorer;
+      let api = explorerApi(id, typed), unusable = false;
+      if (api?.bad) { problems.add("区块浏览器网址要是 https 网址"); api = null; unusable = !isLink(typed); }
+      const saved = lsGet(foundKey, null), age = Date.now() - (saved?.at ?? 0);
+      const savedTxs = (Array.isArray(saved?.txs) ? saved.txs : []).filter(isHash).slice(0, MAX_LEADS);
+      let txs = savedTxs, asked = null, empty = false, full = !!(api && saved?.full), verdict = null; // verdict on api's address: "ok" | "wrong" | "other" (not an explorer's answer) | "later" (try again)
+      if (api && (force || saved?.api !== api.url || !(age >= 0 && age < FOUND_TTL))) {
+        try {
+          asked = await askExplorer(api, me);
+          const all = [...new Set([...asked.txs, ...savedTxs])];
+          txs = all.slice(0, MAX_LEADS); full = asked.full || all.length > MAX_LEADS; verdict = "ok";
+        } catch (e) { problems.add(e.message); verdict = e.other ? "other" : "later"; }
+      }
+      if (full) problems.add("区块浏览器回传的纪录太多，只查了一部分");
+      if (api && (asked ? !asked.txs.length : saved?.empty)) empty = true;
+
+      const receipts = new Map();
+      const readReceipt = (tx) => {
+        const k = tx.toLowerCase();
+        if (!receipts.has(k)) receipts.set(k, rd.send("eth_getTransactionReceipt", [k]).then((rc) => {
+          if (!rc || Number(rc.status) !== 1 || !Array.isArray(rc.logs)) return false;
+          for (const l of rc.logs) {
+            if (l.topics?.[0] !== T_DEPLOYED || l.topics.length !== 4) continue;
+            const router = addressIn(l.topics[2]), owner = addressIn(l.topics[3]);
+            if (!router || !owner) continue;
+            const key = router.toLowerCase(), list = events.get(key) || [];
+            list.push({ router, owner, factory: ethers.getAddress(l.address), kind: Number(l.topics[1]), tx: k, block: Number(rc.blockNumber), direct: same(rc.from, me) && same(rc.to, l.address) });
+            events.set(key, list);
+          }
+          return true;
+        }));
+        return receipts.get(k);
+      };
+      const hits = await Promise.all(txs.map((t) => readReceipt(t).catch(() => { problems.add("部分部署交易读不到"); return null; })));
+      const askedHits = asked ? hits.slice(0, asked.txs.length) : []; // asked.txs come first in txs
+      const wrongChain = askedHits.length > 0 && askedHits.every((h) => h === false);
+      if (!wrongChain && askedHits.includes(false)) problems.add("部分部署交易在钱包的节点上还找不到");
+      const answered = askedHits.includes(true) || (saved?.api === api?.url && !!saved?.answered); // this address has named a deployment of this chain
+      if (wrongChain) verdict = answered ? "later" : "wrong"; // one that did before: rather the node has lost its old transactions
+      if (wrongChain) problems.add("区块浏览器回传的部署纪录在这条链上都找不到，可能是另一条链的浏览器");
+
+      // ---- factories: known builds only, and the routers they created ----
+      const manual = validAddresses(lsGet(factoriesKey(id), []));
+      const mineEvents = [...events.values()].flat().filter((e) => same(e.owner, me));
+      const addrs = [...new Set(validAddresses([KNOWN_FACTORIES[id], lsGet(`gameops_factory:${id}`, null), ...(OLDER_FACTORIES[id] || []), ...manual, ...mineEvents.map((e) => e.factory)]))];
+      const builds = new Map();
+      const buildOf = async (a) => { const k = a.toLowerCase(); if (!builds.has(k)) builds.set(k, await factoryBuild(rd, a)); return builds.get(k); };
+      const parent = new Map(); // router -> factory
+      await Promise.all(addrs.map(async (a) => {
+        try {
+          if (!(await buildOf(a)).known) return;
+          const n = Number(await rd.send("eth_getTransactionCount", [a, "latest"])); // contracts start at nonce 1
+          if (!Number.isSafeInteger(n)) throw new Error("nonce");
+          if (n - 1 > MAX_LEADS) problems.add("GameFactory 建立过的游戏太多，只查了最新的一部分");
+          for (let i = n - 1; i >= 1 && i > n - 1 - MAX_LEADS; i--) parent.set(ethers.getCreateAddress({ from: a, nonce: i }).toLowerCase(), a);
+        } catch { problems.add("部分 GameFactory 读取失败"); }
+      }));
+
+      // ---- every candidate, read through the wallet's RPC ----
+      const cands = [...new Set([...records.keys(), ...before.keys(), ...events.keys(), ...parent.keys()])];
+      const logsOf = new Map(); // factory -> its GameDeployed logs naming this wallet (whole chain; only when still needed)
+      const ownLogs = (a) => {
+        if (!logsOf.has(a)) logsOf.set(a, rd.allLogs(a, [T_DEPLOYED, null, null, topicOf(me)])
+          .then(async (l) => {
+            const all = [...new Set(l.map((x) => x.transactionHash))].filter(isHash);
+            if (all.length > MAX_LEADS) problems.add("这个钱包在 GameFactory 的部署纪录太多，只查了最新的一部分");
+            await Promise.all(all.slice(-MAX_LEADS).map(readReceipt)); return true;
+          }));
+        return logsOf.get(a);
+      };
+      const games = (await Promise.all(cands.map(async (k) => {
+        const rec = records.get(k) || before.get(k), router = ethers.getAddress(k), item = { router, key: rec?.key || null, status: "unconfirmed", reason: null, version: null, impl: null,
+          factory: parent.get(k) || null, tx: rec?.tx || null, block: rec?.block ?? null, ts: rec?.at ? Math.floor(rec.at / 1000) : rec?.ts ?? null, own: ownRecord(records.get(k), me) };
+        const why = (r) => { item.reason ||= r; };
+        const unread = (e) => (e?.refused ? "contract" : "rpc");
+        // Whether to say that this lead could not be read, when nothing here knows it yet. The routers of a
+        // known factory always answer, so for them any failure is said; elsewhere a contract that refuses
+        // may be anyone's, named by a fake event, and would leave the warning there for ever.
+        const worthSaying = async (e) => !e?.refused || parent.has(k)
+          || (await Promise.all((events.get(k) || []).map((v) => buildOf(v.factory).then((b) => b.known, () => true)))).includes(true);
+        // Off the list for two facts only: there is no contract, or owner() is another address. A game known
+        // to be this wallet's stays whatever else happens, held back; a new lead needs an owner() that answers.
+        try {
+          if ((await rd.code(router)) === "0x") return null;
+          if (!same(await rd.address(router, "owner"), me)) return null;
+        } catch (e) {
+          const known = before.has(k) || same(rec?.owner, me);
+          if (known || (await worthSaying(e))) problems.add("部分游戏读取失败");
+          if (!known) return null;
+          why(unread(e)); return item;
+        }
+        try {
+          // Where it came from: a GameDeployed log out of a receipt of this RPC.
+          const deployed = () => events.get(k) || [];
+          if (!deployed().length && isHash(rec?.tx)) await readReceipt(rec.tx);
+          if (!deployed().length && Number.isSafeInteger(rec?.block) && rec.block >= 0) {
+            const b = "0x" + rec.block.toString(16);
+            const l = await rd.send("eth_getLogs", [{ fromBlock: b, toBlock: b, topics: [T_DEPLOYED, null, topicOf(router)] }]).catch(() => []);
+            await Promise.all([...new Set(l.map((x) => x.transactionHash))].filter(isHash).slice(0, 5).map(readReceipt));
+          }
+          let searched = false;
+          if (!deployed().length && parent.has(k)) searched = await ownLogs(parent.get(k)).catch(() => false);
+          let from = null;
+          for (const e of deployed()) if ((await buildOf(e.factory)).known && (!from || (same(e.owner, me) && e.direct))) from = e;
+          const shown = from || deployed()[0];
+          if (shown) Object.assign(item, { factory: shown.factory, tx: shown.tx, block: shown.block });
+          if (!from) why(deployed().length ? "factory" : searched ? "deployer" : "missing");
+          else if (!same(from.owner, me)) why("deployer");
+          else if (!from.direct) why("sender");
+          // What it runs now.
+          item.impl = await rd.address(router, "implementation");
+          const b = await implBuild(rd, item.impl);
+          if (b) { item.key = b.game.key; item.version = b.version; }
+          else {
+            if (!item.reason || item.reason === "missing") item.reason = "impl"; // the unknown impl matters more than the missing transaction
+            item.key = (await detectGame(w.provider, router).catch(() => null))?.game?.key || item.key || gameByKind(shown?.kind)?.key || null;
+          }
+          if (item.block != null) item.ts = await rd.time(item.block).catch(() => item.ts);
+        } catch (e) {
+          if (!rec && !(await worthSaying(e))) return null; // not a game router at all
+          problems.add("部分游戏读取失败"); item.reason = unread(e); return item;
+        }
+        if (!item.reason) item.status = "verified";
+        return item;
+      }))).filter(Boolean).sort((a, b) => (b.ts ?? -1) - (a.ts ?? -1));
+
+      // ---- write back, only for the wallet and chain this run was for ----
+      const factories = addrs.filter((a) => builds.get(a.toLowerCase())?.known).map((a) => ({ address: a, current: builds.get(a.toLowerCase()).current }));
+      if (!(await sameWallet())) return { problems: ["查询途中切换了钱包或链，这次的结果没有采用，请重新整理页面"] };
+      const verified = games.filter((g) => g.status === "verified");
+      saveRecords(verified);
+      const used = [...new Set([...manual, ...verified.map((g) => g.factory)])].filter((a) => builds.get(a.toLowerCase())?.known || manual.includes(a));
+      if (used.length) lsSet(factoriesKey(id), used);
+      if (!lsGet(`gameops_factory:${id}`, null)) {
+        const g = verified.find((x) => builds.get(x.factory.toLowerCase())?.current);
+        if (g) lsSet(`gameops_factory:${id}`, g.factory);
+      }
+      if (!CHAINS[id] && typed) judgeExplorer(typed, unusable ? "wrong" : verdict || "other");
+      if (asked && !wrongChain) lsSet(foundKey, { at: Date.now(), api: api.url, txs, full, empty, answered });
+      return { games, factories, problems: [...problems], api, empty };
+    }
+
+    // Adds or completes records in this chain's shared list; never removes one (other wallets use it too).
+    function saveRecords(list) {
+      const all = validRecords(id);
+      for (const g of list) {
+        const r = all.find((x) => same(x.router, g.router));
+        if (r) { if (!same(r.owner, me)) r.found = true; r.owner = me; r.key ||= g.key; r.block ??= g.block; r.tx ||= g.tx; }
+        else all.push({ key: g.key, router: g.router, owner: me, block: g.block, tx: g.tx, tokens: [], ...(g.ts ? { at: g.ts * 1000 } : {}), found: true });
+      }
+      if (list.length) lsSet(routersKey(id), all);
+    }
+
+    // A GameFactory or router address typed in: remembered as a lead, then looked at like the others.
+    async function add(address) {
+      const a = String(address || "").trim();
+      if (!ethers.isAddress(a)) throw new Error("地址格式不正确");
+      const addr = ethers.getAddress(a), rd = reader(w.provider);
+      if ((await rd.code(addr)) === "0x") throw new Error("这个地址在目前的链上没有合约");
+      const isFactory = (await factoryBuild(rd, addr)).known;
+      if (!isFactory) {
+        const [owner] = await Promise.all([rd.address(addr, "owner"), rd.address(addr, "implementation")])
+          .catch((e) => { throw e?.refused ? new Error("这不是已知版本的 GameFactory，也不是游戏 router") : e; });
+        if (!same(owner, me)) throw new Error(`这个游戏的 owner 是 ${short(owner)}，不是目前的钱包`);
+      }
+      const key = isFactory ? null : (await detectGame(w.provider, addr).catch(() => null))?.game?.key || null;
+      if (!(await sameWallet())) throw new Error("钱包或链已经切换，请重新整理页面");
+      if (isFactory) lsSet(factoriesKey(id), [...new Set([...validAddresses(lsGet(factoriesKey(id), [])), addr])]);
+      else saveRecords([{ router: addr, key, block: null, tx: null }]);
+      await (running || null);
+      await refresh();
+      return isFactory ? "factory" : "router";
+    }
+    // ---- the explorer address of a chain these pages do not list ----
+    // It is also the link the generated game page shows, so one that cannot be looked up (http, not a
+    // Blockscout) is still a fine address there: only what is proven wrong is taken away.
+    // Typed into the panel: used at once, kept for the next time (gameops_display) after the lookup.
+    function setExplorer(url) {
+      chosen = String(url || "").trim();
+      if (!chosen) lsSet(displayKey, { ...lsGet(displayKey, {}), explorerUrl: undefined });
+      return refresh({ force: true });
+    }
+    // Another chain's explorer, or what is no link at all, is taken out of what the pages read next
+    // time (gameops_display, config.html's gameops_siteconfig), and the one before it put back. Any
+    // other failure costs no address; a new one is then kept only when it may work later and there was none.
+    function judgeExplorer(url, verdict) {
+      const kept = lsGet(displayKey, {})?.explorerUrl, u = explorerUrlOf(url);
+      if (verdict === "wrong") {
+        wrong.add(u);
+        const good = [kept, lastGood].find((x) => x && !wrong.has(explorerUrlOf(x)));
+        for (const k of [displayKey, `gameops_siteconfig:${id}`]) {
+          const s = lsGet(k, null);
+          if (typeof s?.explorerUrl === "string" && wrong.has(explorerUrlOf(s.explorerUrl))) lsSet(k, { ...s, explorerUrl: good });
+        }
+        return;
+      }
+      if (verdict === "ok") { wrong.delete(u); lastGood = url; }
+      if (url === chosen && (verdict === "ok" || (verdict === "later" && !kept))) lsSet(displayKey, { ...lsGet(displayKey, {}), explorerUrl: url });
+    }
+    return f;
+  }
+
+  // The part the three pages share: what was looked up, why it may be incomplete, 重新查询, adding an
+  // address, and the factories under 进阶. list: also the games themselves (deploy.html).
+  function finderPanel(el, f, { list = false, onError = () => {}, onAdded = () => {} } = {}) {
+    const listed = !!CHAINS[f.w.chainId];
+    el.innerHTML = `<div class="row finder"><span class="hint grow" data-f="status"></span><button type="button" class="ghost" data-f="refresh">重新查询</button></div>
+      <div data-f="notes"></div>
+      <div data-f="list"></div>
+      <div data-f="add">
+        ${listed ? "" : `<div class="row" style="margin-top:8px"><input type="text" class="mono grow" data-f="explorer" placeholder="这条链的区块浏览器网址 https://…（Blockscout）" /><button type="button" class="ghost" data-f="explorerBtn">用这个浏览器查询</button></div>`}
+        <div class="row" style="margin-top:8px"><input type="text" class="mono grow" data-f="address" placeholder="输入 GameFactory 或游戏 Router 地址 0x…" /><button type="button" class="ghost" data-f="addBtn">加入清单</button></div>
+      </div>
+      <details class="finderMore" style="margin-top:10px"><summary class="hint">进阶：GameFactory</summary><div data-f="factories"></div></details>`;
+    const q = (n) => el.querySelector(`[data-f="${n}"]`);
+    q("refresh").onclick = () => f.refresh({ force: true });
+    q("addBtn").onclick = async () => {
+      q("addBtn").disabled = true;
+      try { onAdded(await f.add(q("address").value)); q("address").value = ""; } catch (e) { onError(errMsg(e)); }
+      q("addBtn").disabled = false;
+    };
+    if (!listed) q("explorerBtn").onclick = () => {
+      const v = q("explorer").value.trim();
+      if (!v || explorerApi(f.w.chainId, v)?.bad) return onError("区块浏览器网址要是 https 网址");
+      f.setExplorer(v);
+    };
+    const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString() : "时间不明");
+    const card = (g) => `<div class="found${g.status === "unconfirmed" ? " unsure" : ""}" data-found="${esc(g.router)}" data-status="${g.status}">
+        <b>${esc(gameByKey(g.key)?.name || "未知游戏")}</b>${g.version ? ` <span class="hint">v${esc(g.version)}</span>` : ""}
+        ${g.status === "verified" ? `<span class="ok">✓ 已验证</span>` : g.status === "pending" ? `<span class="hint">确认中…</span>` : `<span class="warn">来源未确认</span>`}
+        <div class="mono">${esc(g.router)}</div>
+        <div class="hint">${esc(when(g.ts))} · <a href="admin.html?router=${esc(g.router)}">管理</a></div>
+        ${g.reason ? `<div class="hint">${esc(REASONS[g.reason])}</div>` : ""}</div>`;
+    const render = (s) => {
+      const sure = s.games.filter((g) => g.status === "verified").length, unsure = s.games.filter((g) => g.status === "unconfirmed").length;
+      const incomplete = s.problems.length > 0;
+      q("refresh").disabled = s.loading;
+      q("status").textContent = s.loading ? "正在查询这个钱包的游戏…"
+        : !s.done ? "" : s.games.length ? (unsure ? `找到 ${sure} 款已验证的游戏，另有 ${unsure} 款来源未确认` : `找到 ${sure} 款已验证的游戏`)
+        : incomplete || !s.api ? "目前没有可以列出的游戏" : s.api.builtin ? "没有查到这个钱包经 GameFactory 部署的游戏。刚部署的话，区块浏览器可能要几分钟才会收录。" : "";
+      const notes = [];
+      if (s.done && incomplete) notes.push(`<div class="banner warn" data-note="problem"><b>清单可能不完整</b>：${s.problems.map(esc).join("；")}。原有的清单都保留着，可以按「重新查询」再试。</div>`);
+      if (s.done && s.api && !s.api.builtin && s.empty) notes.push(`<div class="banner warn" data-note="empty">这个浏览器没有查到，清单可能不完整。可以在下面输入 GameFactory 或游戏 Router 地址。</div>`);
+      if (s.done && !s.api) notes.push(`<div class="banner info" data-note="noapi">${listed ? "这条链没有可以直接查询的区块浏览器，无法自动查出全部游戏。" : "没有这条链的区块浏览器网址，无法自动查出全部游戏。填了网址就能查询。"}这里只列出这个浏览器的纪录，以及从已知的 GameFactory 推算出来的游戏；少了的话，请在下面输入 GameFactory 或游戏 Router 地址。</div>`);
+      q("notes").innerHTML = notes.join("");
+      if (list) {
+        const by = (st) => s.games.filter((g) => (g.status === "unconfirmed") === st).map(card).join("");
+        const a = by(false), b = by(true);
+        q("list").innerHTML = (a ? `<div class="founds">${a}</div>` : "") + (b ? `<h3 class="sub">来源未确认</h3><p class="hint" style="margin:0 0 8px">这些合约目前的 owner 是这个钱包，可以管理，但不会自动放进游戏页设定。注入资金前请先确认来源。</p><div class="founds">${b}</div>` : "");
+      }
+      q("add").classList.toggle("hidden", !s.done || !(incomplete || !s.api || !s.api.builtin || !s.games.length));
+      q("factories").innerHTML = s.factories.length ? s.factories.map((x) => `<div class="hint"><span class="mono">${esc(x.address)}</span> ${x.current ? "✓ 可以用来部署" : "✓ 旧版，只用来查询"}</div>`).join("") : `<div class="hint">还没有找到这条链上的 GameFactory。</div>`;
+    };
+    f.onChange(render);
+    render(f.state);
+  }
+
   window.GameOps = {
     NATIVE, GAMES, OFFERED, CHAINS, rpcPicks, rpcChainId, rpcProblem, watchRpc, genesisOf, chainMeta, fillChainFields, KNOWN_FACTORIES, OLDER_FACTORIES, BATTLE_LIMITS, DRAW_LIMITS, BLACKJACK_LIMITS,
     FACTORY_ABI, ROUTER_ABI, COMMON_ABI, ACCESS_ABI, RAKE_ABI, MAX_RAKE_BPS, ACCESS_DENYLIST, ACCESS_ALLOWLIST, BATTLE_ABI, DRAW_ABI, BLACKJACK_ABI, FRUIT_ABI, ZJH_ABI, FRUIT_MAX_MULTIPLIER, ABI_BY_TYPE, ODDS_ABI, ERC20_ABI, ERR_IFACE,
@@ -883,6 +1482,7 @@
     loadBytecode, implNameOf, verifyFactory, findImpl, findExtension, implCreationData, isBundled, implKey, detectGame, tokenInfo, fmt, parseAmount,
     gameById, cmpSemver, describeImpl, releasesOf, latestRelease, releasesBetween, routerChecksUpgrades,
     connectWallet, hashWindow, sendAndWait, deployedAddress, rangeHtml,
+    gameFinder, finderPanel, pickVerified, upgradeHold, explorerApi, FIND_REASONS: REASONS,
     siteBase, readSite, gameUiChannel, hookPlatform, triggerHook, minGameUiBetween,
     get scriptSrc() { return SCRIPT_SRC; },
   };

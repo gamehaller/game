@@ -70,6 +70,7 @@
     <section class="card">
       <h2><span class="step">2</span>每款游戏用哪个合约</h2>
       <div id="scanInfo" class="hint">正在从链上查询这个钱包部署的游戏…</div>
+      <div id="finder" style="margin-top:8px"></div>
       <div id="picks" style="margin-top:6px"></div>
       <div class="row" style="margin-top:10px">
         <input type="text" class="mono grow" id="routerInput" placeholder="加入其他 Router 地址 0x…" />
@@ -131,9 +132,10 @@ const { NATIVE, esc, short } = G;
 const GAMES = G.OFFERED; // games on hold (炸金花) are left out of the config
 const $ = (id) => document.getElementById(id);
 const HTTP_URL = /^https?:\/\/\S+$/i;
-// cands: game key -> Map(router lowercase -> { router, owner, ts, from: Set }); pick: key -> router or "".
+// cands: game key -> Map(router lowercase -> { router, owner, ts, from: Set, status, reason }); pick: key -> router or "".
+// autoEmpty: keys left "" because nothing verified was there (not the operator's 不放这款).
 // base: the config the page started from (its extra fields carry over); tokenOff: tokens unticked.
-const st = { rpcChk: new Map(), w: null, cands: new Map(), pick: {}, base: null, baseFrom: "", tokenOff: new Set(), tokens: [], checks: new Map() };
+const st = { rpcChk: new Map(), w: null, cands: new Map(), pick: {}, base: null, baseFrom: "", tokenOff: new Set(), tokens: [], checks: new Map(), autoEmpty: new Set() };
 const FROM_TEXT = { base: "目前设定", deploy: "这个浏览器部署的", chain: "链上查到", manual: "手动加入" };
 
 function toast(msg, isErr = false) {
@@ -210,21 +212,27 @@ async function start() {
     }, (e) => console.warn("fillChainFields", e));
   for (const k of G.lsGet(skipKey(), [])) if (!st.pick[k]) st.pick[k] = "";
   for (const a of G.lsGet(tokenOffKey(), [])) st.tokenOff.add(a);
-  for (const r of G.lsGet(`gameops_routers:${st.w.chainId}`, [])) {
-    if (r.owner && r.owner.toLowerCase() !== st.w.account.toLowerCase()) continue;
-    addCand(r.key, r.router, { from: "deploy", owner: r.owner, block: r.block, at: r.at });
-  }
+  // The same list and rules as deploy.html and admin.html; its later results (重新查询, an address
+  // or explorer typed in) are merged the same way.
+  st.finder = G.gameFinder(st.w, { explorer: () => $("explorerInput").value.trim() });
+  G.finderPanel($("finder"), st.finder, { onError: (m) => toast(m, true), onAdded: () => toast("已加入") });
+  addFound(st.finder.state);
   render();
-  await scanChain();
+  await st.finder.refresh();
+  st.ready = true; // no output before the lookup: a copy then would miss the newer deployments
+  await merge(st.finder.state);
+  st.finder.onChange((s) => { if (!s.loading) merge(s); });
+}
+async function merge(s) {
+  addFound(s);
   await fillTimes();
   autoPick();
-  st.ready = true; // no output before the scan: a copy then would miss the newer deployments
   render();
 }
 
 // ===================== candidates =====================
 
-function addCand(key, router, { from, owner, block, at } = {}) {
+function addCand(key, router, { from, owner, block, at, ts, status, reason } = {}) {
   if (!G.gameByKey(key) || !ethers.isAddress(router)) return null;
   if (!st.cands.has(key)) st.cands.set(key, new Map());
   const m = st.cands.get(key), k = router.toLowerCase();
@@ -233,6 +241,8 @@ function addCand(key, router, { from, owner, block, at } = {}) {
   if (owner) c.owner = owner;
   if (block != null && c.block == null) c.block = block;
   if (at && !c.at) c.at = at;
+  if (ts) c.ts = ts;
+  if (status) { c.status = status; c.reason = reason; }
   m.set(k, c);
   return c;
 }
@@ -251,24 +261,19 @@ function setBase(cfg, label) {
   $("baseInfo").innerHTML = `起始设定：<b>${esc(label)}</b>（${n} 款游戏）。还没放进去的游戏，会从这个钱包部署过的里面选最新的一个；不要的改成「不放这款」。`;
 }
 
-// GameDeployed(kind, router, owner) of every factory this page knows, owner = this wallet.
-async function scanChain() {
-  const factories = [...new Set([G.KNOWN_FACTORIES[st.w.chainId], G.lsGet(`gameops_factory:${st.w.chainId}`, null), ...(G.OLDER_FACTORIES[st.w.chainId] || [])]
-    .filter(Boolean).map((a) => ethers.getAddress(a)))];
-  if (!factories.length) { $("scanInfo").textContent = "这条链上没有已知的 GameFactory，只列出这个浏览器的部署纪录和目前设定。"; return; }
-  try {
-    let n = 0;
-    for (const a of factories) {
-      const f = new ethers.Contract(a, G.FACTORY_ABI, st.w.provider);
-      for (const l of await f.queryFilter(f.filters.GameDeployed(null, null, st.w.account), 0)) {
-        if (addCand(G.gameByKind(l.args.kind)?.key, l.args.router, { from: "chain", owner: st.w.account, block: l.blockNumber })) n++;
-      }
-    }
-    $("scanInfo").textContent = `链上查到这个钱包部署的 ${n} 个游戏合约。`;
-  } catch (e) {
-    $("scanInfo").textContent = "这个节点不支持从头查询事件，只列出这个浏览器的部署纪录和目前设定；其他的可以在下面输入 router 地址。";
+// The wallet's games out of G.gameFinder. One it does not list any more (handed over) stops counting as this wallet's.
+function addFound(s) {
+  for (const m of st.cands.values()) for (const [k, c] of m) if (c.status) {
+    c.status = null; c.reason = null; c.from.delete("chain"); c.from.delete("deploy");
+    if (!c.from.size && st.pick[keyOf(c)] !== c.router) m.delete(k);
+  }
+  for (const g of s.games) addCand(g.key, g.router, { from: g.own ? "deploy" : "chain", owner: st.w.account, block: g.block, ts: g.ts, status: g.status, reason: g.reason });
+  if (s.done || !s.loading) {
+    const n = s.games.filter((g) => g.status === "verified").length;
+    $("scanInfo").textContent = `链上查到这个钱包部署的 ${n} 个游戏合约。每款会自动选最新的一个；来源未确认的只列出来，要用请自己选。`;
   }
 }
+const keyOf = (c) => [...st.cands].find(([, m]) => m.get(c.router.toLowerCase()) === c)?.[0];
 
 async function fillTimes() {
   const blocks = new Set();
@@ -278,14 +283,15 @@ async function fillTimes() {
   for (const m of st.cands.values()) for (const c of m.values()) if (c.ts == null) c.ts = ts.get(c.block) ?? (c.at ? Math.floor(c.at / 1000) : null);
 }
 const sorted = (key) => [...(st.cands.get(key)?.values() || [])].sort((x, y) => (y.ts ?? -1) - (x.ts ?? -1));
-const mine = (c) => c.from.has("chain") || c.from.has("deploy");
+const mine = (c) => c.status === "verified";
 
 // Games the starting config leaves out (or no config at all): the newest one this wallet deployed.
 function autoPick() {
   for (const g of GAMES) {
-    if (st.pick[g.key] !== undefined) continue; // in the starting config
-    const c = sorted(g.key).find(mine);
+    if (st.pick[g.key] !== undefined && !st.autoEmpty.has(g.key)) continue; // in the starting config, or chosen
+    const c = G.pickVerified(st.finder.state.games, g.key);
     st.pick[g.key] = c ? c.router : "";
+    c ? st.autoEmpty.delete(g.key) : st.autoEmpty.add(g.key);
   }
 }
 
@@ -312,7 +318,7 @@ function render() {
   $("picks").innerHTML = GAMES.map((g) => {
     const list = sorted(g.key), cur = st.pick[g.key] || "";
     const opts = list.map((c) => {
-      const tags = [...c.from].map((f) => FROM_TEXT[f]).join("、");
+      const tags = [...c.from].map((f) => FROM_TEXT[f]).join("、") + (c.status === "unconfirmed" ? "、来源未确认" : "");
       return `<option value="${esc(c.router)}"${c.router === cur ? " selected" : ""}>${esc(short(c.router))} · ${c.ts ? esc(fmtTime(c.ts)) : "时间不明"} · ${esc(tags)}</option>`;
     }).join("");
     return `<div class="pickrow"><b>${esc(g.name)}</b>
@@ -334,7 +340,8 @@ async function renderNotes() {
     const newest = sorted(g.key).find(mine);
     const c = await check(a);
     if (st.pick[g.key] !== a) continue;
-    const bits = [];
+    const bits = [], found = st.cands.get(g.key)?.get(a.toLowerCase());
+    if (found?.status === "unconfirmed") bits.push(`<span class="warn">来源未确认：${esc(G.FIND_REASONS[found.reason])}。</span>`);
     if (c.error) bits.push(`<span class="err">读取失败：${esc(c.error)}</span>`);
     else {
       if (c.key && c.key !== g.key) bits.push(`<span class="err">这是${esc(G.gameByKey(c.key).name)}的合约，不是${esc(g.name)}。</span>`);
@@ -416,7 +423,9 @@ function output() {
   $("gameConfigOut").value = JSON.stringify(config);
   $("envOut").value = [`GAME_CHAIN_ID=${st.w.chainId}`, `GAME_RPC_URL=${rpc}`,
     ...Object.entries(routersV2).map(([k, r]) => `GAME_ROUTER_V2_${k.toUpperCase()}=${r}`), `GAME_TOKENS=${tokens.join(",")}`].join("\n");
-  G.lsSet(savedKey(), config);
+  // Kept for the next time without an explorer address the lookup found to be another chain's.
+  const wrong = config.explorerUrl && st.finder?.wrongExplorer(config.explorerUrl);
+  G.lsSet(savedKey(), wrong ? { ...config, explorerUrl: url(G.lsGet(`gameops_display:${st.w.chainId}`, {}).explorerUrl) } : config);
   G.lsSet(tokenOffKey(), [...st.tokenOff]);
   G.lsSet(skipKey(), GAMES.filter((g) => st.pick[g.key] === "" && sorted(g.key).some(mine)).map((g) => g.key));
   G.lsSet(`gameops_rpc:${st.w.chainId}`, rpc);
@@ -426,7 +435,7 @@ function output() {
 
 $("picks").onchange = (e) => {
   const s = e.target.closest("[data-key]"); if (!s) return;
-  st.pick[s.dataset.key] = s.value;
+  st.pick[s.dataset.key] = s.value; st.autoEmpty.delete(s.dataset.key);
   renderNotes(); refresh();
 };
 $("tokens").onchange = (e) => {
@@ -437,6 +446,7 @@ $("tokens").onchange = (e) => {
 };
 $("rpcInput").oninput = () => { $("chainMetaInfo").textContent = ""; $("chainMetaInfo").className = "hint"; output(); };
 for (const id of ["chainNameInput", "nativeSymbolInput", "explorerInput"]) $(id).oninput = output;
+$("explorerInput").onchange = () => { if (!G.CHAINS[st.w.chainId]) st.finder?.setExplorer($("explorerInput").value); }; // the games are looked up there too
 
 $("routerAddBtn").onclick = async () => {
   const a = $("routerInput").value.trim();
@@ -482,7 +492,7 @@ $("importBtn").onclick = async () => {
   }
   if (!cfg || typeof cfg !== "object" || !cfg.routersV2) return toast("这份内容没有 routersV2。", true);
   if (Number(cfg.chainId) !== st.w.chainId) return toast(`这份设定是 chain ${cfg.chainId} 的，钱包目前在 chain ${st.w.chainId}。请在钱包切换网络。`, true);
-  st.pick = {}; st.tokenOff.clear();
+  st.pick = {}; st.autoEmpty.clear(); st.tokenOff.clear();
   setBase(cfg, "贴上的设定");
   autoPick();
   render();
