@@ -36,15 +36,13 @@
             <strong v-else class="pj-result">{{ t(resultTitle) }}</strong>
             <span class="mt-2 text-3 text-#c8d9c9">{{ hands || drawing ? resultDetail : t(stageText) }}</span>
             <small v-if="hands" class="pj-verdict">{{ t(verdict) }}</small>
-            <small v-if="game.state.verified !== null" class="pj-verdict">{{ t(game.state.verified ? '已用锁定区块重算结果，一致' : '结果与锁定区块不一致') }}</small>
+            <small v-if="hands && game.state.verified !== null" class="pj-verdict">{{ t(game.state.verified ? '已用锁定区块重算结果，一致' : '结果与锁定区块不一致') }}</small>
           </div>
         </template>
         <div class="mt-2.5 flex items-center justify-center"><span class="felt-print">{{ t('你') }}</span></div>
 
         <!-- 最近结果：闲 / 庄 / 流，每局一格；整行高度常驻，第一局开奖前也不会推动版面。 -->
-        <div class="pj-recent">
-          <span v-for="round in game.state.recent.slice(0, 10)" :key="round.id" class="pj-recent-dot" :class="recentClass(round)" :title="`#${round.id}`">{{ t(recentLabel(round)) }}</span>
-        </div>
+        <!-- 【补充说明】牌桌不再展示最近庄闲记录，这一行已拿掉。 -->
       </section>
 
       <!-- 开奖进度、暂停、名单与流局提醒只在有事时出现；出现在牌桌下方，不推动牌局。 -->
@@ -55,7 +53,7 @@
       </button>
     </div>
 
-    <!-- 下注底栏（共用 GameBetBar）：上行叠筹码，下行「设置」打开下注设置与「押闲」。 -->
+    <!-- 下注底栏（共用 GameBetBar）：上行叠筹码，下行「设置」打开下注设置与「开始」。牌九仍然只能押闲，按钮改叫开始是为了和其它牌桌一致。 -->
     <GameBetBar
       :chips="betChips"
       :counts="chipCounts"
@@ -75,7 +73,7 @@
       @more="openBetSheet"
     >
       <button class="bet-bar-primary" type="button" :disabled="game.state.busy || (game.account ? !game.canBet : false)" data-testid="paigow-start" @click="placeBet">
-        {{ t(game.state.busy ? '处理中' : !game.account ? '连接钱包' : !game.canBet ? '等待下一局' : '押闲') }}
+        <span v-if="startLabel === '开始'" class="i-mdi:play mr-1 inline-block h-5 w-5 align-[-0.3em]" aria-hidden="true" />{{ t(startLabel) }}
       </button>
     </GameBetBar>
   </section>
@@ -102,7 +100,6 @@ import { formatStake } from '@/web3/houseGame/rules';
 import { rakePercentText } from '@/web3/houseRake';
 import { paiGowHandLabel, paiGowTileFace, paiGowTileName } from '@/web3/houseGame/paiGowTiles';
 import { isDrawnRound, isForfeitRound } from '@/web3/drawRound';
-import type { HouseRound } from '@/type/houseGame';
 
 const { t } = useI18n();
 const game = useHouseGame(() => 'paigow');
@@ -128,6 +125,19 @@ const { displayedRound, drawing, revealing } = useHouseDraw(
   () => game.state.kind,
 );
 const { isMuted, toggleMute, prepareAudio, betAccepted } = useHouseGameAudio(game, { displayedRound, drawing, revealing });
+/**
+ * 【补充说明】点「开始」后先收起的上一局局号。
+ * 使用场景：牌桌翻牌与中央结果；`placeBet` 在真正送注前写入。
+ * 使用说明：只挡住这一局的展示。下一局开奖后 `displayedRound` 换成新局号，牌会再翻开。连接钱包那一次不清牌。
+ */
+const clearedRoundId = ref('');
+/** 【补充说明】底栏主按钮文案。使用场景：牌九下注栏。使用说明：能下注时写「开始」，不再写「押闲」。 */
+const startLabel = computed(() => {
+  if (game.state.busy) return '处理中';
+  if (!game.account) return '连接钱包';
+  if (!game.canBet) return '等待下一局';
+  return '开始';
+});
 
 /**
  * 【补充说明】可以翻牌的那一手。
@@ -136,7 +146,7 @@ const { isMuted, toggleMute, prepareAudio, betAccepted } = useHouseGameAudio(gam
  */
 const hands = computed(() => {
   const round = displayedRound.value;
-  if (!round || drawing.value || !isDrawnRound(round) || round.tiles.length !== 4) return null;
+  if (!round || round.id === clearedRoundId.value || drawing.value || !isDrawnRound(round) || round.tiles.length !== 4) return null;
   return {
     player: [round.tiles[0]!, round.tiles[1]!],
     banker: [round.tiles[2]!, round.tiles[3]!],
@@ -149,7 +159,7 @@ const hands = computed(() => {
 const stageText = computed(() => {
   if (drawing.value) return '自动开牌中';
   const round = displayedRound.value;
-  if (round && isForfeitRound(round)) return '流局未在期限内开奖';
+  if (round && round.id !== clearedRoundId.value && isForfeitRound(round)) return '流局未在期限内开奖';
   return '等待发牌';
 });
 const resultTitle = computed(() => {
@@ -158,15 +168,24 @@ const resultTitle = computed(() => {
   if (hand.playerWins) return '闲赢';
   return hand.tie ? '平手归庄' : '庄赢';
 });
+/**
+ * 【补充说明】牌桌中央的本局金额，跟记录抽屉「中奖」用同一口径。
+ * 【补充说明】记录抽屉不再写「中奖」，这里仍按链上 payout 显示本局拿回。
+ * 使用说明：链上 `payout` 是闲赢拿回的总额（含本金），押 10、1.94 倍显示 19.4，不要减本金变成净利 9.4。
+ *   输局没有派彩，仍显示扣掉的本金。没押这一局就只显示局号。
+ */
 const resultDetail = computed(() => {
   const round = displayedRound.value;
   if (!round) return t('对子优先，其余比点数');
   if (!hands.value) return t('本局积分已锁定');
   const bets = game.state.bets.filter(bet => bet.roundId === round.id);
   if (!bets.length) return `#${round.id}`;
-  const net = bets.reduce((total, bet) => total.sub(bet.amount).add(bet.outcome === 1 ? bet.payout : 0), ethers.constants.Zero);
   const decimals = game.tokenDecimals(bets[0]!.token);
-  return `${net.isNegative() ? '−' : '+'}${formatStake(net.abs(), decimals)} ${game.tokenLabel(bets[0]!.token)}`;
+  const unit = game.tokenLabel(bets[0]!.token);
+  const payout = bets.reduce((total, bet) => total.add(bet.outcome === 1 ? bet.payout : 0), ethers.constants.Zero);
+  if (payout.gt(0)) return `${formatStake(payout, decimals)} ${unit}`;
+  const stake = bets.reduce((total, bet) => total.add(bet.amount), ethers.constants.Zero);
+  return `−${formatStake(stake, decimals)} ${unit}`;
 });
 const verdict = computed(() => {
   const hand = hands.value;
@@ -185,15 +204,13 @@ const placedTotal = computed(() => formatStake(game.state.bets
 
 function tileFace(id: number) { return paiGowTileFace(id); }
 function tileName(id: number) { return paiGowTileName(id); }
-function recentLabel(round: HouseRound) { return isForfeitRound(round) ? '流' : round.playerWins ? '闲' : '庄'; }
-function recentClass(round: HouseRound) {
-  return isForfeitRound(round) ? 'pj-recent-void' : round.playerWins ? 'pj-recent-player' : 'pj-recent-banker';
-}
 
 async function placeBet() {
   if (game.state.busy) return;
   prepareAudio();
   if (!game.account) { await game.connect(); return; }
+  // 开始这一局时先把上一局翻开的牌收回去，避免旧结果还压在新注上面。
+  if (displayedRound.value?.id) clearedRoundId.value = displayedRound.value.id;
   const account = game.account;
   const roundId = game.state.round?.id;
   await game.place([{ value: 'player', amount: betAmount.value }], () => {
@@ -242,7 +259,8 @@ function openBetSheet() {
   });
 }
 /** 记录抽屉：注单、全部领取与开奖验证（原本放在页尾）。 */
-function openHistory() { openHistorySheet(HouseGameHistory, () => ({ game, fairness: true })); }
+/** 【补充说明】牌九记录只留注单，不再附开奖验证。 */
+function openHistory() { openHistorySheet(HouseGameHistory, () => ({ game })); }
 function openRules() {
   void show_popup('gameIntroduction', { props: { gameKey: 'paiGow', duration: game.state.duration, cutoff: game.state.cutoff, multiplier: game.odds('player') }, ui: { header: { title: t('玩法介绍') } } });
 }
@@ -256,8 +274,6 @@ watch(() => [betAmount.value, game.state.syncedAt], () => { if (game.canBet) voi
 <style scoped>
 .pj-screen{color:#f5e8cc}.pj-hand{display:flex;justify-content:center;gap:16px;margin:4px 0}.pj-names{font-size:11px;min-height:16px;color:#c0d0be;text-align:center}.pj-result{display:block;color:#ffe0a0;font:700 19px serif}.pj-verdict{display:block;margin-top:7px;font-size:11px;color:#b7ccbc}
 /* 最近结果：一局一格，闲 / 庄 / 流各一个颜色。 */
-.pj-recent{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:14px;min-height:22px}
-.pj-recent-dot{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;font-size:11px;font-weight:800}
-.pj-recent-player{background:#1e5a43;color:#9ee1b5}.pj-recent-banker{background:#5a2b26;color:#e5ae9f}.pj-recent-void{background:#3a3a30;color:#c9c3a8}
+/* 【补充说明】最近庄闲色点已从牌桌拿掉，对应样式一并去掉。 */
 button{cursor:pointer}button:focus-visible{outline:2px solid #fff2b6;outline-offset:3px}@media(min-width:700px){.pj-hand{gap:24px}}
 </style>

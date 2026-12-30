@@ -5,7 +5,7 @@ import { ethers } from 'ethers';
 import { useSoundStore, useWeb3WalletStore } from '@/store';
 import type { RpsTokenInfo } from '@/type';
 import type { ArcadeBonusMode, ArcadeCell } from '@/type/arcade';
-import type { FruitLimits, FruitOdds } from '@/type/fruitMachine';
+import type { FruitLimits, FruitOdds, FruitPreview, FruitSpin } from '@/type/fruitMachine';
 import { FM_PHASE, FRUIT_SYMBOL_IDS } from '@/type/fruitMachine';
 import { getRpsStakeTokens } from '@/web3/rps/config';
 import { getRpsTokenBalanceWei, resolveRpsToken } from '@/web3/rps/contract';
@@ -29,6 +29,16 @@ import {
 import { resolveFruitErrorKey } from '@/web3/fruitMachine/errors';
 import { ensureFruitShadowWallet, fruitGasPerSpin, getFruitShadowWallet } from '@/web3/fruitMachine/shadow';
 import { loadFruitSpinIds, rememberFruitSpinId } from '@/web3/fruitMachine/rounds';
+import { createSettledRounds, SETTLED_LIMIT, settledRoundKey } from '@/web3/settledRounds';
+
+/**
+ * 已结算的转盘：合约结算时一次写定结果与派彩，之后没有函数会再改。两个读取可能落在不同区块，都说结算了才算。
+ * 误把待结算的转盘当成已结算，就不会再排自动结算，押注会被没收，所以这个条件不可以放宽；下注区块的 hash 期限前后也不信任。
+ */
+const settledSpins = createSettledRounds<{ parsed: FruitSpin; view: FruitPreview }>(
+  ({ parsed, view }) => parsed.status === 2 && view.phase === FM_PHASE.Settled,
+  SETTLED_LIMIT, ({ parsed }) => parsed.spinBlock,
+);
 
 /** `spin` / `spinFor` 会顺手结算最多 2 笔旧转盘，估出来的 gas 之后可能还会多用一点。 */
 const SPIN_GAS_HEADROOM = 300_000;
@@ -423,16 +433,17 @@ export function useFruitMachine() {
     } finally { polling = false; }
   }
 
-  /** 记录与待结算：本机只记编号，结果一律回链上读。 */
+  /** 记录与待结算：本机只记编号，结果一律回链上读；已结算的转盘确认后隔十几秒才重读一次。 */
   async function refreshHistory(owner: string | null, valid: () => boolean): Promise<void> {
     const ids = loadFruitSpinIds(owner).slice(0, 20);
     if (!ids.length) { state.history = []; state.pending = []; return; }
     const game = getFruitGame();
     const rows = await Promise.all(ids.map(async id => {
       try {
-        const [spin, preview] = await Promise.all([game.getSpin(id), game.previewSpin(id)]);
-        const parsed = normalizeFruitSpin(spin);
-        const view = normalizeFruitPreview(preview);
+        const { parsed, view } = await settledSpins.read(settledRoundKey(game.address, id, owner ?? ''), async () => {
+          const [spin, preview] = await Promise.all([game.getSpin(id), game.previewSpin(id)]);
+          return { parsed: normalizeFruitSpin(spin), view: normalizeFruitPreview(preview) };
+        });
         return { id, parsed, phase: view.phase, preview: view };
       } catch { return null; }
     }));

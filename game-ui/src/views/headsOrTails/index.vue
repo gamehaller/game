@@ -28,7 +28,7 @@
             <span class="coin-face coin-back coin-art coin-tails" aria-hidden="true" />
           </div>
           <div v-else class="idle-coin" aria-hidden="true"><span class="coin-face coin-art coin-heads" /></div>
-          <!-- 自己这期的输赢压在硬币下缘（和牌桌的点数牌同一款），绝对定位，不推动版面；奖金由游戏钱包自动领，进度只在记录里看。 -->
+          <!-- 自己这期的输赢压在硬币下缘（和牌桌的点数牌同一款），绝对定位，不推动版面；新一期开盘或满 5 秒就收起。 -->
           <span v-if="!drawing && myResult" class="hand-score-pill" :class="{ 'hand-score-pill--top': myResult.won }" role="status">{{ myResult.text }}</span>
         </div>
         <!-- 最近 7 期：整行高度常驻，第一期开奖前也不会推动版面。 -->
@@ -111,6 +111,7 @@ import { useHouseFieldTokens } from '@/composables/useHouseFieldTokens';
 import HouseGameHistory from '@/components/HouseGameHistory/index.vue';
 import { useHouseGame } from '@/composables/useHouseGame';
 import { useHouseDraw } from '@/composables/useHouseDraw';
+import { useHeldRoundResult } from '@/composables/useHeldRoundResult';
 import { useHouseGameAudio } from '@/composables/useHouseGameAudio';
 import { ethers } from 'ethers';
 import { formatStake } from '@/web3/houseGame/rules';
@@ -137,7 +138,17 @@ const { displayedRound, drawing, revealing } = useHouseDraw(
   () => Boolean(game.state.round && isForfeitRound(game.state.round)),
   () => game.state.kind,
 );
-const myResult = computed(() => game.roundResult(displayedRound.value?.id));
+/** 开奖台结算条：新一期开盘立刻收起；下一期还没开时最多挂 5 秒。 */
+const myResult = useHeldRoundResult(
+  () => game.roundResult(displayedRound.value?.id),
+  () => displayedRound.value?.id,
+  () => {
+    const current = game.state.round;
+    const shownId = displayedRound.value?.id;
+    // 虚拟局只是占位，还没开始倒数，不算新一期已经开盘。
+    return Boolean(current && shownId && current.id !== shownId && !game.state.virtual);
+  },
+);
 const resultHistory = computed(() => game.state.recent.filter(round => displayedRound.value && BigInt(round.id) <= BigInt(displayedRound.value.id)).slice(0, 7));
 const placedTotal = computed(() => formatStake(game.state.bets
   .filter(bet => bet.roundId === game.state.round?.id && bet.token.toLowerCase() === game.state.token.toLowerCase())

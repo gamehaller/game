@@ -1,6 +1,6 @@
 <template>
   <!-- 【补充说明】整个画面就是牌桌（与九点半同一套）：绒布铺满全屏，页首、牌局与底栏都直接压在桌面上。 -->
-  <section class="niu-game-screen tc-screen" :style="feltScreenStyle()">
+  <section class="niu-game-screen tc-screen" :style="feltScreenStyle()" @pointerdown.capture="prepareAudio" @keydown.capture="prepareAudio">
     <header class="niu-game-header">
       <GameBackButton :back="leave" />
       <div class="text-center"><h1 class="m-0 text-5.5 font-900">{{ t('炸金花') }}</h1></div>
@@ -144,13 +144,21 @@ function pay(amount: number) {
   return true;
 }
 function selectAnte(value: number) { ante.value = value; audio.playEffect(loadMp3('pokerchips_bet'), 0.5); }
+/** 【补充说明】在点击里解锁炸金花音效。使用场景：牌桌 pointerdown/keydown、选底注。 */
+function prepareAudio() {
+  if (sound.muted || !sound.effects) return;
+  audio.ensureAudio();
+  void audio.unlockAudio([GAME_AUDIO_UNLOCK_URL], true);
+}
 function start() {
   if (active() || points.points < ante.value) return;
-  window.clearTimeout(soundTimer); audio.stopAudio(); audio.ensureAudio();
+  window.clearTimeout(soundTimer); audio.stopTransientAudio(); audio.ensureAudio();
   if (!sound.muted && sound.effects) void audio.unlockAudio([GAME_AUDIO_UNLOCK_URL]);
   round.value = dealThreeCard(); roundId = crypto.randomUUID();
   unit.value = ante.value; turn.value = 1; invested.value = 0; pot.value = ante.value; profit.value = 0;
   phase.value = 'dealing'; status.value = '正在发牌';
+  // 发牌阶段只有 650ms，开局当下就要出声，不能等开牌。
+  audio.playStageSound('dealing');
   pay(ante.value);
   timer = window.setTimeout(() => {
     timer = undefined; phase.value = 'playing'; status.value = '轮到你操作';

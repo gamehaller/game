@@ -32,7 +32,6 @@ declare module 'vue' {
     GameShareButton: typeof import('./components/GameShareButton/index.vue')['default']
     GameTokenField: typeof import('./components/GameTokenField/index.vue')['default']
     GameWalletPanel: typeof import('./components/GameWalletPanel/index.vue')['default']
-    HouseGameFairness: typeof import('./components/HouseGameFairness/index.vue')['default']
     HouseGameHistory: typeof import('./components/HouseGameHistory/index.vue')['default']
     HouseGameNotices: typeof import('./components/HouseGameNotices/index.vue')['default']
     HouseGameWallet: typeof import('./components/HouseGameWallet/index.vue')['default']

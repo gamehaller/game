@@ -80,7 +80,7 @@ async function fillTokenLabels(config: GameRuntimeConfig): Promise<void> {
   const native = getRuntimeNativeSymbol(OWN_TESTNET.symbol);
   let provider: ethers.providers.StaticJsonRpcProvider | null = null;
   try {
-    provider = new ethers.providers.StaticJsonRpcProvider(getRuntimeReadRpcUrl(), getRuntimeChainId());
+    provider = new ethers.providers.StaticJsonRpcProvider({ url: getRuntimeReadRpcUrl(), skipFetchSetup: true }, getRuntimeChainId());
   } catch { /* 没有 RPC：只能用缩写地址 */ }
   const abi = ['function symbol() view returns (string)'];
   await Promise.all(missing.map(async (item) => {

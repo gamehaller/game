@@ -7,6 +7,8 @@
     class="niu-game-screen relative [&_*:focus-visible]:outline-2 [&_*:focus-visible]:outline-#f2d58d [&_*:focus-visible]:outline-offset-2"
     :style="feltScreenStyle()"
     data-rps-page
+    @pointerdown.capture="prepareGameAudio(true)"
+    @keydown.capture="prepareGameAudio(true)"
   >
     <header class="niu-game-header relative">
       <GameBackButton />
@@ -82,11 +84,12 @@
         <p v-if="houseRakeText" class="m-0 mt-1 text-center text-3 leading-5 tabular-nums text-#e0bd72/70">{{ houseRakeText }}</p>
       </section>
 
-      <!-- 【补充说明】V2 不开牌判输、押注归庄家、不退款，所以这条提醒必须常驻。 -->
-      <div v-if="revealWarning" class="mt-3 border border-solid rounded-3 px-4 py-3 text-3.5" :class="shadowState?.blocked ? 'border-#f0b36a/50 bg-#3a2a12 text-#f0b36a' : 'border-#c69d4f/45 bg-#2a2418 text-#ffe9b0'">
-        {{ t('开奖前请勿关闭页面不开牌判输') }}
-        <span v-if="revealSecondsLeft !== null" class="ml-1 font-700">{{ countdownText }}</span>
-        <span v-if="shadowState?.blocked" class="mt-1 block">{{ t('游戏手续费不足，自动开牌已暂停') }}</span>
+      <!-- 用途：开牌前常驻提醒不要关页；内容：判输说明与手续费暂停提示。V2 不开牌判输、押注归庄家、不退款。自动开牌正常时，倒计时只留在上方状态条。 -->
+      <div v-if="revealWarning" class="mt-3 border border-solid rounded-3 px-4 py-3 text-center text-3.5" :class="shadowState?.blocked ? 'border-#f0b36a/50 bg-#3a2a12 text-#f0b36a' : 'border-#c69d4f/45 bg-#2a2418 text-#ffe9b0'">
+        <!-- 用途：说明不开牌的后果；内容：关页与不退款提醒 -->
+        <div>{{ t('开奖前请勿关闭页面不开牌判输') }}</div>
+        <!-- 用途：游戏钱包无法自动开牌时补充说明；内容：手续费不足提示与剩余时间。这时要玩家自己开牌，逾时判输，所以倒计时不能省（状态条只写得下原因）。 -->
+        <div v-if="shadowState?.blocked" class="mt-1 tabular-nums">{{ revealSecondsLeft === null ? t('游戏手续费不足，自动开牌已暂停') : t('游戏手续费不足自动开牌已暂停剩余{time}', { time: countdownText }) }}</div>
       </div>
       <div v-if="settlementNote" class="mt-3 border border-#c69d4f/45 border-solid rounded-3 bg-#2a2418 px-4 py-3 text-3.5 text-#ffe9b0">{{ settlementNote }}</div>
       <div v-if="houseVerdictText" class="mt-2 px-4 text-3" :class="houseVerdict === 'mismatch' ? 'text-#ef7b7b' : 'text-#8aa3af'">{{ houseVerdictText }}</div>
@@ -456,19 +459,18 @@ const shadowFallbackNeeded = computed(() => signatureRefused.value || !shadowSta
 /** 进行中的局：必须常驻提醒「不开牌判输、不退款」。 */
 const revealWarning = computed(() => Boolean(activeRoundId.value) && roundStatus.value?.status === 2);
 
-/** 结算结果文案（含逾时未开牌的两种情况，见文档 §6.7）。 */
+/** 结算结果文案（含逾时未开牌的两种情况，见文档 §6.7）。只有确认是输且自己没开牌才显示，避免开奖瞬间用旧结果误报。 */
 const settlementNote = computed(() => {
   if (!finished.value || !roundMine.value) return '';
   const mine = roundMine.value;
   const house = playerResults.value[1];
-  if (mine.choice !== 0) return '';
-  return house && house.choice !== 0 ? t('未在期限内开牌判庄家赢') : t('未在期限内开牌庄家没有出拳');
+  if (mine.choice !== 0 || mine.outcome !== 2 || !house) return '';
+  return house.choice !== 0 ? t('未在期限内开牌判庄家赢') : t('未在期限内开牌庄家没有出拳');
 });
 
-/** 庄家出拳的验证文案；进行中不显示（这时还没有出拳）。 */
+/** 庄家出拳的异常验证文案；验证通过不展示，进行中也不显示（这时还没有出拳）。 */
 const houseVerdictText = computed(() => {
   if (!finished.value || !houseVerdict.value) return '';
-  if (houseVerdict.value === 'ok') return t('庄家出拳已验证');
   if (houseVerdict.value === 'expired') return t('开局区块hash已过期庄家没有出拳');
   if (houseVerdict.value === 'mismatch') return t('庄家出拳与区块hash不符');
   return '';
@@ -656,11 +658,14 @@ function toggleMute() {
   gameAudio.syncSettings();
 }
 
-function prepareGameAudio() {
-  gameAudio.stopTransientAudio();
+/** 【补充说明】解锁剪刀石头布音效。`silent` 为 true 时只拿播放权限，给牌桌点击用；开始和对局操作仍先停掉上一局声音。 */
+function prepareGameAudio(silent = false) {
+  if (!silent) gameAudio.stopTransientAudio();
   gameAudio.ensureAudio();
-  void gameAudio.unlockAudio([GAME_AUDIO_UNLOCK_URL]);
+  void gameAudio.unlockAudio([GAME_AUDIO_UNLOCK_URL], silent);
 }
+/** 【补充说明】已播过亮牌音的局号。使用场景：轮询发现开牌，或一轮询直接从等待跳到结算。 */
+let revealedAudioRoundId = '';
 
 /** 授权完成后更新开局阶段文案；此时尚未播放开局音效。 */
 function onAuthorizationSuccess() {
@@ -898,11 +903,17 @@ async function pollRound() {
     chainClock.value = Math.floor(Date.now() / 1000) + clockOffset;
     if (activeRoundId.value !== id) return;
     const previousStatus = roundStatus.value?.id === id ? roundStatus.value : null;
-    roundStatus.value = status;
     const local = getRpsVaultRound(me, id);
-    roundMine.value = await fetchRpsRoundResult(id, me);
+    // 状态和双方结果一起读完再写入，避免局已结算、自己的出拳还停在 0 时闪出「未在期限内开牌」。
+    const [mine, token, results] = await Promise.all([
+      fetchRpsRoundResult(id, me),
+      resolveRpsToken(status.token),
+      Promise.all(status.players.map(address => fetchRpsRoundResult(id, address).catch(() => null))),
+    ]);
     if (activeRoundId.value !== id) return;
 
+    /** 本轮算出的开牌剩余秒数；Ready 以外清掉。 */
+    let nextRevealSeconds: number | null = null;
     if (status.status === 2) {
       // 开局区块号是开牌的前提（要等下一个区块），vault 没记就从日志补回来。
       let createBlock = local?.createBlock ?? null;
@@ -910,7 +921,7 @@ async function pollRound() {
         createBlock = await findRpsCreateBlock(id);
         if (createBlock != null && local) setRpsRoundCreateBlock(me, id, createBlock);
       }
-      revealSecondsLeft.value = createBlock == null
+      nextRevealSeconds = createBlock == null
         ? null
         : await rpsRevealSecondsLeft({ revealDeadline: status.revealDeadline, createBlock });
       if (activeRoundId.value !== id) return;
@@ -920,20 +931,22 @@ async function pollRound() {
         shadow.enqueue({ key: rpsRoundTaskKey(id), kind: 'round', args: { id } });
         void shadow.pump();
       }
-    } else {
-      revealSecondsLeft.value = null;
     }
 
     if (previousStatus && status.status === 2 && status.revealCount > previousStatus.revealCount) {
+      revealedAudioRoundId = id;
       gameAudio.playStageSound('reveal');
     }
-    const [token, results] = await Promise.all([
-      resolveRpsToken(status.token),
-      Promise.all(status.players.map(address => fetchRpsRoundResult(id, address).catch(() => null))),
-    ]);
-    if (activeRoundId.value !== id) return;
+    // 游戏钱包可能在两次轮询之间开完并结算，这时补一次亮牌音，再播结算。
+    if ((status.status === 3 || status.status === 4) && revealedAudioRoundId !== id && status.revealCount > 0) {
+      revealedAudioRoundId = id;
+      gameAudio.playStageSound('reveal');
+    }
+    roundStatus.value = status;
+    roundMine.value = mine;
     roundToken.value = token;
     playerResults.value = results;
+    revealSecondsLeft.value = nextRevealSeconds;
     if (status.status === 3 || status.status === 4) {
       clearPoll();
       if (settledAudioRoundId.value !== id) {

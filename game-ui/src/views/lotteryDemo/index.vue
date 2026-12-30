@@ -57,7 +57,7 @@
             </div>
           </template>
           <span v-else class="text-3.5 text-#9eafc2">{{ t('选择玩法并开始') }}</span>
-          <!-- 自己这期的输赢压在开奖台下缘，绝对定位不推动版面；奖金由游戏钱包自动领，进度只在记录里看。 -->
+          <!-- 自己这期的输赢压在开奖台下缘，绝对定位不推动版面；新一期开盘或满 5 秒就收起，奖金由游戏钱包自动领。 -->
           <span v-if="!drawing && myResult" class="hand-score-pill result-pill" :class="{ 'hand-score-pill--top': myResult.won }" role="status">{{ myResult.text }}</span>
         </div>
       </section>
@@ -148,6 +148,7 @@ import WinGoBetSlip from '@/components/WinGoBetSlip/index.vue';
 import K3BetSlip from '@/components/K3BetSlip/index.vue';
 import { useHouseGame } from '@/composables/useHouseGame';
 import { useHouseDraw } from '@/composables/useHouseDraw';
+import { useHeldRoundResult } from '@/composables/useHeldRoundResult';
 import { useHouseGameAudio } from '@/composables/useHouseGameAudio';
 import { useGameSheets } from '@/composables/useGameSheets';
 import { useHouseFieldTokens } from '@/composables/useHouseFieldTokens';
@@ -245,7 +246,17 @@ const { displayedRound, drawing, revealing, rollingNumber, rollingDice } = useHo
   () => game.state.kind,
 );
 const latestResult = computed(() => displayedRound.value ? game.state.kind === 'dice' ? displayedRound.value.dice.reduce((sum, n) => sum + n, 0) : displayedRound.value.result : null);
-const myResult = computed(() => game.roundResult(displayedRound.value?.id));
+/** 开奖台结算条：新一期开盘立刻收起；下一期还没开时最多挂 5 秒。 */
+const myResult = useHeldRoundResult(
+  () => game.roundResult(displayedRound.value?.id),
+  () => displayedRound.value?.id,
+  () => {
+    const current = game.state.round;
+    const shownId = displayedRound.value?.id;
+    // 虚拟局只是占位，还没开始倒数，不算新一期已经开盘。
+    return Boolean(current && shownId && current.id !== shownId && !game.state.virtual);
+  },
+);
 const recentResults = computed(() => game.state.recent.filter(round => displayedRound.value && BigInt(round.id) < BigInt(displayedRound.value.id)).slice(0, 6).map(round => round.result));
 const latestDice = computed(() => displayedRound.value?.dice || []);
 /** 还没有结果可show时把开奖台收矮，不要留一大块空背景图。 */

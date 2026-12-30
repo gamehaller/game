@@ -6,6 +6,8 @@
   <section
     class="niu-game-screen relative [&_*:focus-visible]:outline-2 [&_*:focus-visible]:outline-#f2d58d [&_*:focus-visible]:outline-offset-2"
     :style="feltScreenStyle()"
+    @pointerdown.capture="unlockAudioGesture"
+    @keydown.capture="unlockAudioGesture"
   >
     <header class="niu-game-header relative">
       <GameBackButton />
@@ -224,7 +226,7 @@ import {
   fetchNineThirtyRoundStatus, findNineThirtyCreateBlock, formatNineThirtyPoints, formatNineThirtyTokenAmount,
   getNineThirtyShadowWallet, getNineThirtyStakeTokens,
   getNineThirtyTokenBalanceWei, getNineThirtyVaultRound, loadNineThirtyVault,
-  getNineThirtyExplorerUrl, markNineThirtyRoundFinished, nineThirtyGasPerRound, nineThirtyRevealSecondsLeft,
+  markNineThirtyRoundFinished, nineThirtyGasPerRound, nineThirtyRevealSecondsLeft,
   nineThirtyRoundTaskKey, resolveNineThirtyErrorKey, resolveNineThirtyToken,
   setNineThirtyRoundCreateBlock, setNineThirtyRoundTxHash, verifyNineThirtyRound,
 } from '@/web3/nineThirty';
@@ -241,7 +243,6 @@ type RoundActionKey = 'revealWithMain' | 'expire';
 const { t } = useI18n();
 const soundStore = useSoundStore();
 const web3Store = useWeb3WalletStore();
-const explorerUrl = getNineThirtyExplorerUrl();
 const betAmounts = ['10', '50', '100', '200'];
 /** 下注与输注的筹码音效；两者走 playEffect 的独立元素，不与结算音乐抢共享元素。 */
 const CHIP_BET_AUDIO = loadMp3('pokerchips_bet');
@@ -432,10 +433,9 @@ const notDealtNote = computed(() => {
   return (roundStatus.value?.revealCount ?? 0) >= 2 ? '' : t('未在期限内开牌没有发牌');
 });
 
-/** 发牌的验证文案。 */
+/** 发牌异常时的验证文案；验证通过不展示。 */
 const handsVerdictText = computed(() => {
   if (!isFinished.value || !handsVerdict.value) return '';
-  if (handsVerdict.value === 'ok') return t('发牌已验证');
   if (handsVerdict.value === 'mismatch') return t('发牌与区块hash不符');
   return '';
 });
@@ -509,6 +509,7 @@ const roundActions = computed(() => {
   return actions;
 });
 /** 记录条目：本地 vault 里的全部局数，新局在前；display 行与汇总条共用，避免两处各读一遍 vault 后对不上。 */
+/** 【补充说明】记录抽屉不再显示汇总条，这里只组逐局列表。 */
 const recentEntries = computed(() => {
   refreshKey.value;
   if (!account.value) return [] as Array<[string, NineThirtyVaultRound]>;
@@ -535,9 +536,9 @@ const recentRounds = computed(() => recentEntries.value.map(([round, item]) => {
     profit: !item.finished ? t('进行中') : outcome === 4 ? t('已退款') : item.profitDisplay?.split(/\s+/)[0] || '—',
     profitClass: tone === 'win' ? 'text-#70d6a3' : tone === 'lose' ? 'text-#ef7b7b' : 'text-#b9c8d8',
     barClass: RECORD_TONE_BAR[tone],
-    dotClass: RECORD_TONE_DOT[tone],
     when: relativeTime(item.at),
-    txUrl: explorerUrl && item.revealTxHash ? `${explorerUrl.replace(/\/$/, '')}/tx/${item.revealTxHash}` : '',
+    // 优先展示玩家自己的开局交易；旧记录只有开牌哈希时再退回 revealTxHash。
+    txHash: item.txHash || item.revealTxHash || '',
     // 密集行放不下本金与代币，挂到 title 上，长按/悬停仍能查到。
     title: `${t('下注金额')} ${stake}`,
   };
@@ -546,29 +547,7 @@ const recentRounds = computed(() => recentEntries.value.map(([round, item]) => {
  * 汇总条的净额：只在同一代币内相加，取窗口里局数最多的那种代币并连符号一起显示。
  * 跨代币求和会算出一个没有意义的数，缺少 decimals（代币未解析）时宁可显示占位符。
  */
-const recentSummary = computed(() => {
-  const entries = recentEntries.value;
-  const win = entries.filter(([, item]) => item.finished && item.outcome === 1).length;
-  const lose = entries.filter(([, item]) => item.finished && item.outcome === 2).length;
-  const settled = entries.filter(([, item]) => item.finished && item.amountWei && item.payoutWei);
-  const counts = new Map<string, number>();
-  for (const [, item] of settled) {
-    const key = item.token.toLowerCase();
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const dominant = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-  const token = dominant ? tokenInfos.value[dominant] : undefined;
-  if (!dominant || !token) return { win, lose, net: '—', netClass: 'text-#b9c8d8' };
-  const net = settled
-    .filter(([, item]) => item.token.toLowerCase() === dominant)
-    .reduce((total, [, item]) => total.add(ethers.BigNumber.from(item.payoutWei!)).sub(ethers.BigNumber.from(item.depositWei || item.amountWei!)), ethers.BigNumber.from(0));
-  return {
-    win,
-    lose,
-    net: `${net.isZero() ? '' : net.gt(0) ? '+' : '-'}${formatNineThirtyTokenAmount(net.abs(), token)}`,
-    netClass: net.gt(0) ? 'text-#70d6a3' : net.isZero() ? 'text-#b9c8d8' : 'text-#ef7b7b',
-  };
-});
+/** 【补充说明】记录抽屉已去掉汇总条，这段净额计算不再使用。 */
 
 let pollTimer: number | null = null;
 let clockTimer: number | null = null;
@@ -594,7 +573,7 @@ const gameAudio = createGameAudioController({
 });
 
 const RECORD_TONE_BAR: Record<string, string> = { win: 'bg-#70d6a3', lose: 'bg-#ef7b7b', neutral: 'bg-#e0bd72', pending: 'bg-#8ea3b8' };
-const RECORD_TONE_DOT: Record<string, string> = { win: 'bg-#70d6a3', lose: 'bg-#ef7b7b', neutral: 'bg-#e0bd72', pending: 'bg-#8ea3b8/50' };
+/** 【补充说明】汇总条色点已去掉，这组颜色不再使用。 */
 /** 记录行按分钟粒度显示“多久以前”，依赖 nowMinute 而不是 nowSec，避免整列每秒重算。 */
 const nowMinute = computed(() => Math.floor(nowSec.value / 60));
 function relativeTime(atSec: number) {
@@ -702,7 +681,7 @@ function openBetSheet() {
 }
 /** 对局记录抽屉：传 getter，抽屉开着时有新局结算也会跟着刷新。 */
 function openHistory() {
-  openHistorySheet(NineThirtyHistory, () => ({ rounds: recentRounds.value, summary: recentSummary.value, tokensMixed: recentTokensMixed.value }));
+  openHistorySheet(NineThirtyHistory, () => ({ rounds: recentRounds.value, tokensMixed: recentTokensMixed.value }));
 }
 /** 设置弹窗：游戏钱包的余额、补足、转回与备份。 */
 function openSettings() { void show_popup('nineThirtySettings', { ui: { header: { title: t('游戏钱包') } } }); }
@@ -720,7 +699,7 @@ function celebrateWin(amount: string, jackpot: boolean, multiple: number) {
         overlay: { closeOnClick: false },
         header: { visible: false },
         closeButton: { visible: false },
-        panel: { class: '!max-w-none !overflow-visible !bg-transparent !shadow-none' },
+        panel: { class: '!overflow-visible !bg-transparent !shadow-none' },
         content: { class: '!overflow-visible' },
       },
       // 玩家主动关闭（code 2）才掐掉音效：加倍局的祝贺音长达 67s，不该盖到下一局；
@@ -731,6 +710,12 @@ function celebrateWin(amount: string, jackpot: boolean, multiple: number) {
 }
 function toggleMute() { soundStore.set_item('muted', !soundStore.muted); gameAudio.syncSettings(); }
 function prepareAudio() { gameAudio.stopTransientAudio(); gameAudio.ensureAudio(); void gameAudio.unlockAudio([GAME_AUDIO_UNLOCK_URL]); }
+/** 【补充说明】牌桌点击只解锁音效，不打断正在播的发牌或结算。使用场景：九点半 pointerdown/keydown。 */
+function unlockAudioGesture() {
+  if (soundStore.muted || !soundStore.effects) return;
+  gameAudio.ensureAudio();
+  void gameAudio.unlockAudio([GAME_AUDIO_UNLOCK_URL], true);
+}
 
 /** 清空牌桌上的上局展示，并取消其轮询，供开始/再来一局共用。 */
 function clearRoundDisplay() {

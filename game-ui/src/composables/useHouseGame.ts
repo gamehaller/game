@@ -74,10 +74,15 @@ export function useHouseGame(getKind: () => HouseGameKind) {
   const verified = new Map<string, boolean>();
   const account = computed(() => store.walletAddress);
   const now = computed(() => clock.value + state.clockOffset);
+  /**
+   * 【补充说明】链上同步超过这个秒数就先停注，避免用过期局况下注。
+   * 使用场景：canBet / canBetIgnoringBusy。普通轮询约 3 秒一次，细节同步更慢；窗口要盖住一次偏慢的读链，否则下注单会周期性整排停用。
+   */
+  const SYNC_FRESH_SECONDS = 15;
   const canBet = computed(() => !state.loading && !state.busy && !store.paying && !state.error && state.allowed && !state.paused && state.playerAllowed
     && state.bettingOpen && state.round?.status === DRAW_STATUS.Open && !state.signatureRefused
     // 虚拟局还没开始计时，随时可以下注（第一注就开局）；真实局要留 3 秒缓冲给钱包确认。
-    && (state.virtual || state.round.betDeadline - now.value > 3) && clock.value - state.syncedAt < 5);
+    && (state.virtual || state.round.betDeadline - now.value > 3) && clock.value - state.syncedAt < SYNC_FRESH_SECONDS);
   /** 倒数秒数；虚拟局回 0（时间会随区块滑动，不可倒数）。 */
   const remaining = computed(() => {
     const round = state.round;
@@ -206,6 +211,8 @@ export function useHouseGame(getKind: () => HouseGameKind) {
         state.clockOffset = Math.max(0, block.timestamp - Date.now() / 1000);
         lastBlockSync = Date.now();
       }
+      // 局况已经读到，先刷新同步时间；后面的注单与额度细节可能要几秒，不能让下注单在这期间整排停用。
+      if (valid()) { state.error = ''; state.loading = false; state.syncedAt = Date.now() / 1000; }
       // 截止后 getCurrentRound 立刻换成下一个虚拟局，所以「开奖中」要另外读最新真实局。
       if (count.gt(0)) {
         const latest = normalizeHouseRound(await game.getRound(count.toString()));
@@ -472,7 +479,7 @@ export function useHouseGame(getKind: () => HouseGameKind) {
   function canBetIgnoringBusy() {
     return !state.loading && !state.error && state.allowed && !state.paused && state.playerAllowed && state.bettingOpen
       && state.round?.status === DRAW_STATUS.Open
-      && (state.virtual || state.round.betDeadline - now.value > 3) && clock.value - state.syncedAt < 5;
+      && (state.virtual || state.round.betDeadline - now.value > 3) && clock.value - state.syncedAt < SYNC_FRESH_SECONDS;
   }
   async function claim(ids?: string[]) {
     return run(async () => {

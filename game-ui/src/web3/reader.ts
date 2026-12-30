@@ -10,7 +10,9 @@ export function getGameReader(fallbackRpc?: string): ethers.providers.StaticJson
   const chainId = getRuntimeChainId();
   const key = `${chainId}:${url}`;
   if (!reader || readerKey !== key) {
-    reader = new ethers.providers.StaticJsonRpcProvider(url, chainId);
+    // ethers 预设替每个请求加 `cache: 'no-cache'`，浏览器会因此每次都重送跨网域预检；
+    // `skipFetchSetup` 只是不加这些，改用 fetch 的预设值（POST 的回应本来就不会被快取）。
+    reader = new ethers.providers.StaticJsonRpcProvider({ url, skipFetchSetup: true }, chainId);
     reader.pollingInterval = 1000;
     readerKey = key;
   }

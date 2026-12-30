@@ -1,6 +1,6 @@
 <template>
   <!-- 【补充说明】整个画面就是牌桌（与九点半同一套）：绒布铺满全屏，页首、牌局与底栏都直接压在桌面上。 -->
-  <section class="niu-game-screen" :style="feltScreenStyle()">
+  <section class="niu-game-screen" :style="feltScreenStyle()" @pointerdown.capture="prepareAudio()" @keydown.capture="prepareAudio()">
     <header class="niu-game-header">
       <GameBackButton />
       <div class="text-center">
@@ -137,7 +137,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ethers } from 'ethers';
 import { show_popup } from '@/pop_components';
@@ -153,7 +153,7 @@ import { BJ_PHASE } from '@/type/blackjack';
 import { blackjackCardFace } from '@/web3/blackjack/contract';
 import { formatStake } from '@/web3/houseGame/rules';
 import { netPayout, rakePercentText } from '@/web3/houseRake';
-import { createGameAudioController, feltScreenStyle, GAME_AUDIO_URLS, loadMp3 } from '@/utils';
+import { createGameAudioController, feltScreenStyle, GAME_AUDIO_UNLOCK_URL, GAME_AUDIO_URLS, loadMp3 } from '@/utils';
 
 const { t, te } = useI18n();
 const soundStore = useSoundStore();
@@ -288,19 +288,96 @@ function openBetSheet() {
   });
 }
 function openHistory() { openHistorySheet(BlackjackHistory, () => ({ game })); }
-function toggleMute() { soundStore.set_item('muted', !soundStore.muted); gameAudio.syncSettings(); }
+function toggleMute() {
+  soundStore.set_item('muted', !soundStore.muted);
+  if (!soundStore.muted) prepareAudio(false);
+  gameAudio.syncSettings();
+}
 function openRules() { void show_popup('gameIntroduction', { props: { gameKey: 'blackjack' }, ui: { header: { title: t('玩法介绍') } } }); }
 /** 设置弹窗：游戏钱包的余额与备份；游戏手续费会在开局时自动补足，这里不放「补足」。 */
 function openSettings() { void show_popup('houseGameSettings', { props: { game }, ui: { header: { title: t('游戏钱包') } } }); }
+/**
+ * 【补充说明】这一页点过开始或进页时牌局仍在进行，才播发牌、亮牌、结算和末五秒倒数。
+ * 使用场景：`playRoundAudio` 判断要不要出声；`onStart` 在点击里打开。
+ */
+let audioArmed = false;
+/** 【补充说明】已播过发牌音的局号；轮询会反复读到同一局。 */
+let dealingRoundId = '';
+/** 【补充说明】已播过亮牌音的局号；发牌阶段可能被下一次轮询跳过。 */
+let revealRoundId = '';
+/** 【补充说明】已播过结算音的局号；结算后 activeRoundOf 会归 0，要靠留下的 phase 5 播一次。 */
+let resultRoundId = '';
+/** 【补充说明】末五秒倒数已经响过的「局号:秒数」，避免同一秒重复响。 */
+const countdownTicks = new Set<string>();
+/**
+ * 【补充说明】在真实点击里恢复 AudioContext，并解锁持久 `<audio>`。
+ * 使用场景：牌桌 pointerdown/keydown、开始按钮、取消静音。
+ * 使用说明：`silent` 为 true 时只拿播放权限；开始按钮用非静音解锁。已解锁则不再播。
+ */
+function prepareAudio(silent = true) {
+  if (soundStore.muted || !soundStore.effects) return;
+  gameAudio.ensureAudio();
+  void gameAudio.unlockAudio([GAME_AUDIO_UNLOCK_URL], silent);
+}
+/**
+ * 【补充说明】按当前局号与阶段补齐发牌、亮牌、结算音。
+ * 使用场景：`roundId` / `phase` / 手牌张数变化时由 watch 调用。
+ * 使用说明：同一局每种阶段只播一次；页面在后台时先不播，回到前台再叫一次。刷新后看到的已结算局不播。
+ */
+function playRoundAudio() {
+  const roundId = game.state.roundId;
+  const next = game.phase;
+  if (!roundId || document.hidden) return;
+  if (!audioArmed) {
+    if (next === BJ_PHASE.Drawing || next === BJ_PHASE.PlayerTurn || next === BJ_PHASE.Settleable || next === BJ_PHASE.Expired) audioArmed = true;
+    else return;
+  }
+  if (next === BJ_PHASE.Drawing && dealingRoundId !== roundId) {
+    dealingRoundId = roundId;
+    gameAudio.playStageSound('dealing');
+  }
+  const cardsOut = playerCards.value.length > 0 && next !== BJ_PHASE.Drawing && next !== BJ_PHASE.None;
+  if (cardsOut && revealRoundId !== roundId) {
+    if (dealingRoundId !== roundId) {
+      dealingRoundId = roundId;
+      gameAudio.playStageSound('dealing');
+    }
+    revealRoundId = roundId;
+    gameAudio.playStageSound('reveal');
+  }
+  if (next !== BJ_PHASE.Settled || resultRoundId === roundId) return;
+  resultRoundId = roundId;
+  gameAudio.playStageSound('settlement');
+}
 async function onStart() {
+  prepareAudio(false);
   if (!game.account) { await game.connect(); return; }
   if (game.state.signatureRefused) { await game.signShadow(); return; }
-  gameAudio.ensureAudio();
+  audioArmed = true;
+  gameAudio.stopTransientAudio();
   await game.start(betAmount.value);
 }
 // 牌局结束时播一次输赢声；phase 回到 5 才算最终结果。
-watch(() => [game.state.roundId, game.phase], ([, next], [, previous]) => {
-  if (next === BJ_PHASE.Settled && previous !== BJ_PHASE.Settled && !document.hidden) gameAudio.playStageSound('settlement');
+/** 【补充说明】发牌、亮牌、结算都走 `playRoundAudio`，避免只认 phase 从 4 跳到 5。 */
+watch(() => [game.state.roundId, game.phase, playerCards.value.length] as const, playRoundAudio);
+watch(() => [game.state.roundId, game.state.secondsLeft, game.phase] as const, () => {
+  const seconds = game.state.secondsLeft;
+  if (!audioArmed || !game.state.roundId || seconds === null || seconds <= 0 || seconds > 5 || document.hidden) return;
+  const key = `${game.state.roundId}:${seconds}`;
+  if (countdownTicks.has(key)) return;
+  countdownTicks.add(key);
+  gameAudio.playCountdownSound(seconds);
+});
+watch(() => [soundStore.muted, soundStore.effects, soundStore.backgroundMusic, soundStore.mode] as const, () => {
+  if (soundStore.muted || !soundStore.effects) gameAudio.stopTransientAudio();
+  gameAudio.syncSettings();
+});
+/** 【补充说明】切回前台时补播刚才因为页面隐藏而跳过的阶段音。 */
+function onAudioVisibility() { if (!document.hidden) playRoundAudio(); }
+onMounted(() => { document.addEventListener('visibilitychange', onAudioVisibility); });
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onAudioVisibility);
+  gameAudio.stopAudio();
 });
 </script>
 

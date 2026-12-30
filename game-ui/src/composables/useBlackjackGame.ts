@@ -24,6 +24,12 @@ import {
 import { resolveBlackjackErrorKey } from '@/web3/blackjack/errors';
 import { blackjackGasPerRound, ensureBlackjackShadowWallet, getBlackjackShadowWallet } from '@/web3/blackjack/shadow';
 import { loadBlackjackRoundIds, rememberBlackjackRoundId } from '@/web3/blackjack/rounds';
+import { createSettledRounds, settledRoundKey } from '@/web3/settledRounds';
+
+/** 已结算的局：合约结算时一次写定牌与派彩，之后没有函数会再改。两个读取可能落在不同区块，都说结算了才算。 */
+const settledRounds = createSettledRounds<{ round: BlackjackRound; table: BlackjackTable }>(
+  ({ round, table }) => round.status === 2 && table.phase === BJ_PHASE.Settled,
+);
 
 /**
  * 【补充说明】二十一点 V2 的页面状态机。
@@ -75,6 +81,8 @@ export function useBlackjackGame() {
   let pendingPoll = false;
   let lastPollAt = 0;
   let lastLimitsAt = 0;
+  /** 【补充说明】最近一局的局号。结算后 `activeRoundOf` 立刻归 0，但牌桌和结算音还要读到 phase 5。 */
+  let lastRoundId = '';
   let pollTimer: number | undefined;
   let clockTimer: number | undefined;
   let shadowUnsubscribe: (() => void) | undefined;
@@ -157,10 +165,17 @@ export function useBlackjackGame() {
       ]);
       if (!valid()) return;
       state.clockOffset = Math.max(0, Number(block.timestamp) - Math.floor(Date.now() / 1000));
-      const id = active.isZero() ? '' : active.toString();
+      const activeId = active.isZero() ? '' : active.toString();
+      if (activeId) lastRoundId = activeId;
+      // 已结算的那一局不会再变，读到一次 Settled 之后就不再重复打 RPC。
+      const keepSettled = !activeId && Boolean(lastRoundId) && state.roundId === lastRoundId && state.table?.phase === BJ_PHASE.Settled;
+      if (keepSettled) state.secondsLeft = null;
+      const id = activeId || lastRoundId;
       state.roundId = id;
 
-      if (id) {
+      if (keepSettled) {
+        // 牌桌维持原样：上一局的牌与结果继续显示，结算音也才看得到 phase 5。
+      } else if (id) {
         const [rawTable, rawRound] = await Promise.all([game.getTable(id), game.getRound(id)]);
         if (!valid()) return;
         const table = normalizeBlackjackTable(rawTable);
@@ -173,9 +188,12 @@ export function useBlackjackGame() {
         const byDeadline = Math.max(0, round.deadline - now.value);
         state.secondsLeft = table.phase === BJ_PHASE.PlayerTurn || table.phase === BJ_PHASE.Drawing
           ? Math.min(byDeadline, secondsLeft) : secondsLeft;
-        if (owner) {
+        if (activeId && owner) {
           rememberBlackjackRoundId(owner, id);
           enqueueSettle(owner, id);
+        } else {
+          // 刚结算完、只是留着给玩家看的那一局：不用再算期限，也不用再排结算。
+          state.secondsLeft = null;
         }
       } else {
         state.table = null;
@@ -226,16 +244,17 @@ export function useBlackjackGame() {
     }));
   }
 
-  /** 记录列表：本机只记局号，结果一律回链上读（局可能是被别人的开局顺手结算的）。 */
+  /** 记录列表：本机只记局号，结果一律回链上读（局可能是被别人的开局顺手结算的）；已结算的局确认后隔十几秒才重读一次。 */
   async function refreshHistory(owner: string | null, valid: () => boolean): Promise<void> {
     const ids = loadBlackjackRoundIds(owner).slice(0, 20);
     if (!ids.length) { state.history = []; return; }
     const game = getBlackjackGame();
     const rows = await Promise.all(ids.map(async id => {
       try {
-        const [round, table] = await Promise.all([game.getRound(id), game.getTable(id)]);
-        const parsed = normalizeBlackjackRound(round);
-        const view = normalizeBlackjackTable(table);
+        const { round: parsed, table: view } = await settledRounds.read(settledRoundKey(game.address, id, owner ?? ''), async () => {
+          const [round, table] = await Promise.all([game.getRound(id), game.getTable(id)]);
+          return { round: normalizeBlackjackRound(round), table: normalizeBlackjackTable(table) };
+        });
         return {
           id, outcome: parsed.outcome, amount: parsed.amount, payout: parsed.payout, token: parsed.token,
           playerPoints: view.playerPoints, dealerPoints: view.dealerPoints,
@@ -424,6 +443,7 @@ export function useBlackjackGame() {
     state.table = null;
     state.round = null;
     state.roundId = '';
+    lastRoundId = '';
     state.secondsLeft = null;
     state.tokenInfo = null;
     state.history = [];

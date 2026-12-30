@@ -50,20 +50,26 @@ export async function unlockGameAudio(url: string, silent = false) {
   audio.load();
   const previousVolume = audio.volume;
   if (silent) audio.volume = 0;
-  const playPromise = audio.play();
   try {
-    await playPromise;
-    audio.pause();
-    audio.currentTime = 0;
-    return true;
-  } catch (error) {
-    console.warn('[game-audio] unlock failed', {
-      name: error instanceof DOMException ? error.name : 'UnknownError',
-      message: error instanceof Error ? error.message : String(error),
-      src: audio.currentSrc || audio.src,
-      readyState: audio.readyState,
-      mediaError: audio.error?.code,
-    });
+    // 点击会先解锁，紧接着开局又会停掉上一局声音；这次 pause 可能让第一次 play 以 AbortError 结束，再试一次。
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await audio.play();
+        audio.pause();
+        audio.currentTime = 0;
+        return true;
+      } catch (error) {
+        if (attempt === 0 && error instanceof DOMException && error.name === 'AbortError') continue;
+        console.warn('[game-audio] unlock failed', {
+          name: error instanceof DOMException ? error.name : 'UnknownError',
+          message: error instanceof Error ? error.message : String(error),
+          src: audio.currentSrc || audio.src,
+          readyState: audio.readyState,
+          mediaError: audio.error?.code,
+        });
+        return false;
+      }
+    }
     return false;
   } finally {
     if (silent) audio.volume = previousVolume;

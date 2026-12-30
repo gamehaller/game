@@ -9,6 +9,24 @@ export function getHouseGame(kind: HouseGameKind): ethers.Contract {
 }
 
 /**
+ * 【补充说明】按局号批量读局。
+ * 使用场景：牌九记录抽屉要显示闲庄牌型，但 `getRecentResults(10)` 盖不住更早的注单。
+ * 使用说明：单局读取失败时跳过该局，不让整张记录失败；返回值按读到的局排列。
+ */
+export async function fetchHouseRounds(kind: HouseGameKind, ids: string[]): Promise<HouseRound[]> {
+  const game = getHouseGame(kind);
+  const unique = [...new Set(ids.filter(Boolean))];
+  const rows = await Promise.all(unique.map(async (id) => {
+    try {
+      return normalizeHouseRound(await game.getRound(id));
+    } catch {
+      return null;
+    }
+  }));
+  return rows.filter((row): row is HouseRound => Boolean(row));
+}
+
+/**
  * 【补充说明】把链上的局整理成画面用的形状。
  * 使用说明：牌九的局**没有** seed / seedHash / revealDeadline，这里补成 0，
  *   让 `isForfeitRound`、`verifyHouseRound` 等共用判断不必分玩法。
@@ -78,5 +96,14 @@ export function houseErrorMessage(kind: HouseGameKind, error: unknown): string {
     NotInitialized: '游戏合约尚未初始化', InvalidValue: '送出的原生币数量与下注合计不符', SafeERC20FailedOperation: '代币转账失败，请检查余额和授权',
   };
   name ||= Object.keys(messages).find(key => `${err?.reason} ${err?.message}`.includes(key));
-  return name && messages[name] || err?.reason || err?.message?.slice(0, 160) || '操作失败请重试';
+  if (name && messages[name]) return messages[name]!;
+  const message = err?.reason || err?.message || '';
+  // 游戏钱包与浏览器存储的失败原文也要落到 i18n key，英文界面才不会露出中文。
+  if (message.includes('需要签章')) return '需要签章才能建立游戏钱包';
+  if (message.includes('补游戏手续费失败')) return '补游戏手续费失败';
+  if (message.includes('无法保存游戏钱包')) return '浏览器不支持 IndexedDB，无法保存游戏钱包';
+  if (message.includes('无法打开游戏钱包数据库')) return '无法打开游戏钱包数据库';
+  if (message.includes('游戏钱包数据库读写失败')) return '游戏钱包数据库读写失败';
+  if (message.includes('转回主钱包的 gas')) return '余额不足以支付转回主钱包的 gas';
+  return message.slice(0, 160) || '操作失败请重试';
 }

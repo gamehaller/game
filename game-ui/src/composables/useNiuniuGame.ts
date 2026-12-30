@@ -17,11 +17,20 @@ import { SignatureRefusedError, type ShadowWallet, type ShadowWalletState } from
 import { NIUNIU_GAME_ABI } from '@/web3/niuniu/abi';
 import { getNiuniuRouter } from '@/web3/niuniu/config';
 import {
-  fetchNiuniuLimits, getNiuniuGame, niuniuRoundIdFromReceipt, normalizeNiuRound, normalizeNiuTable,
+  fetchNiuniuLimits, getNiuniuGame, niuHandName, niuniuRoundIdFromReceipt, normalizeNiuRound, normalizeNiuTable,
 } from '@/web3/niuniu/contract';
 import { resolveNiuniuErrorKey } from '@/web3/niuniu/errors';
 import { ensureNiuniuShadowWallet, getNiuniuShadowWallet, niuniuGasPerRound } from '@/web3/niuniu/shadow';
 import { loadNiuniuRoundIds, rememberNiuniuRoundId } from '@/web3/niuniu/rounds';
+import { createSettledRounds, settledRoundKey } from '@/web3/settledRounds';
+
+/**
+ * 已结算的局：合约在同一笔交易里先写牌、再改状态与派彩，之后没有函数会再改；`dealt` 为 false 只会是逾时没收，牌不会补上。
+ * 两个读取可能落在不同区块，都说结算了才算。
+ */
+const settledRounds = createSettledRounds<{ round: NiuRound; table: NiuTable }>(
+  ({ round, table }) => round.status === 2 && table.phase === NIU_PHASE.Settled,
+);
 
 /** 5 连发：连开 5 局，每局主钱包各签一次；合约没有「一次开 5 局」的函数。 */
 const SERIES_ROUNDS = 5;
@@ -57,7 +66,8 @@ export function useNiuniuGame() {
     /** 开局区块的 hash 还剩几个区块可读；过了就没收保证金。 */
     blocksLeft: null as number | null,
     secondsLeft: null as number | null,
-    history: [] as Array<{ id: string; outcome: number; amount: string; deposit: string; payout: string; token: string; settled: boolean }>,
+    /** 【补充说明】本机记下的最近对局；记录抽屉读这里。amount 是基本押注，playerHand / bankerHand 是闲庄牌型，牌未写出时为空串。deposit 只用来算净盈亏，记录画面不展示保证金。 */
+    history: [] as Array<{ id: string; outcome: number; amount: string; deposit: string; payout: string; token: string; settled: boolean; playerHand: string; bankerHand: string }>,
     withdrawals: [] as Array<{ token: string; amount: string; symbol: string; decimals: number }>,
     /** 5 连发：这一轮开出来的局号与「停在第几局」。 */
     series: [] as string[],
@@ -254,10 +264,17 @@ export function useNiuniuGame() {
     const game = getNiuniuGame();
     const rows = await Promise.all(ids.map(async id => {
       try {
-        const round = normalizeNiuRound(await game.getRound(id));
+        const { round, table } = await settledRounds.read(settledRoundKey(game.address, id, owner ?? ''), async () => {
+          const [rawRound, rawTable] = await Promise.all([game.getRound(id), game.getTable(id)]);
+          return { round: normalizeNiuRound(rawRound), table: normalizeNiuTable(rawTable) };
+        });
+        // 牌还没写上时 getTable 的牌型是空的，记录里只留空串，画面就不画对阵。
+        const dealt = round.dealt && table.playerCards.length === 5 && table.bankerCards.length === 5;
         return {
           id, outcome: round.outcome, amount: round.amount, deposit: round.deposit,
           payout: round.payout, token: round.token, settled: round.status === 2,
+          playerHand: dealt ? niuHandName(table.player) : '',
+          bankerHand: dealt ? niuHandName(table.banker) : '',
         };
       } catch { return null; }
     }));

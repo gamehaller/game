@@ -1,6 +1,7 @@
 <template>
+  <!-- 用途：九点半胜局庆祝弹窗外壳；内容：全幅庆祝舞台 -->
   <PopupBox :ui="popupProps.ui" @close="closePopup(popupProps)">
-    <!-- 加倍局不自动关闭：长音效还在播，由玩家按关闭按钮收起。 -->
+    <!-- 用途：在应用 550px 受控列内展示胜局庆祝；内容：光束、光晕、金额与加倍局关闭按钮。加倍局不自动关闭，长音效还在播。 -->
     <div
       class="win-stage"
       :class="{ 'is-jackpot': isJackpot }"
@@ -8,16 +9,26 @@
       :aria-label="ariaLabel"
       @click="isJackpot ? undefined : dismiss(true)"
     >
+      <!-- 用途：铺庆祝底光；内容：旋转放射光束 -->
       <div class="win-rays" aria-hidden="true" />
+      <!-- 用途：加倍局叠加反向光束；内容：第二层放射光网 -->
       <div v-if="isJackpot" class="win-rays win-rays--counter" aria-hidden="true" />
+      <!-- 用途：衬托中奖金额；内容：金色光晕 -->
       <div class="win-halo" aria-hidden="true" />
+      <!-- 用途：加倍局开场冲击；内容：扩散金环 -->
       <div v-if="isJackpot" class="win-burst" aria-hidden="true" />
+      <!-- 用途：展示胜局文案与金额；内容：牌型徽章、获胜标题、盈利数字和关闭按钮 -->
       <div class="win-copy">
+        <!-- 用途：标出九点半加倍；内容：9½ 与链上实际倍数 -->
         <span v-if="isJackpot" class="win-badge">9½<small v-if="showsMultiple" class="win-badge__x">×{{ multipleLabel }}</small></span>
+        <!-- 用途：提示本局结果；内容：我方获胜文案 -->
         <span class="win-title">{{ t('我方获胜') }}</span>
+        <!-- 用途：展示本局盈利；内容：已格式化金额 -->
         <strong class="win-amount">{{ amount }}</strong>
+        <!-- 用途：加倍局由玩家手动收起；内容：关闭按钮 -->
         <button v-if="isJackpot" class="win-close" type="button" @click.stop="dismiss(true)">{{ t('关闭') }}</button>
       </div>
+      <!-- 用途：点缀庆祝气氛；内容：固定位置的闪光点 -->
       <span v-for="spark in sparks" :key="spark.id" class="win-spark" :style="spark.style" aria-hidden="true" />
     </div>
   </PopupBox>
@@ -87,7 +98,8 @@ onBeforeUnmount(() => { if (closeTimer) window.clearTimeout(closeTimer); });
 </script>
 
 <style scoped>
-.win-stage { position: fixed; inset: 0; z-index: 2; display: flex; width: 100vw; height: 100vh; align-items: center; justify-content: center; overflow: hidden; background: radial-gradient(circle at 50% 46%, rgb(16 43 75 / 52%) 0%, rgb(5 12 22 / 78%) 62%, rgb(3 8 15 / 90%) 100%); cursor: pointer; animation: win-stage-fade .22s ease-out both; }
+/* 【补充说明】庆祝层是 position:fixed，必须自行锁在应用 550px 受控列内，不能按 100vw 铺满桌面。 */
+.win-stage { position: fixed; top: 0; bottom: 0; left: 50%; z-index: 2; display: flex; width: min(100vw, 550px); height: 100vh; transform: translateX(-50%); align-items: center; justify-content: center; overflow: hidden; background: radial-gradient(circle at 50% 46%, rgb(16 43 75 / 52%) 0%, rgb(5 12 22 / 78%) 62%, rgb(3 8 15 / 90%) 100%); cursor: pointer; animation: win-stage-fade .22s ease-out both; }
 /* 加倍局底色更暗，让金色与光束拉开更大反差。 */
 .win-stage.is-jackpot { background: radial-gradient(circle at 50% 46%, rgb(26 58 96 / 58%) 0%, rgb(4 10 19 / 86%) 58%, rgb(2 5 10 / 96%) 100%); cursor: default; }
 /* 放射光束缓慢旋转，给金额一个“中奖”的底衬。 */

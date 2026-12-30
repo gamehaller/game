@@ -3,8 +3,8 @@ import { useI18n } from 'vue-i18n';
 import { show_popup } from '@/pop_components';
 import type { BetSheetExtra, BetSheetPatch, BetSheetView } from '@/pop_components/betSheet/index.vue';
 
-/** 底部抽屉贴齐视口底边：PopupBox 遮罩自带 p-4，用负边距抵消，底部只留圆角在上方。 */
-export const BOTTOM_SHEET_PANEL = '!max-w-none box-border -mx-4 -mb-4 !w-[calc(100%+2rem)] !rounded-b-0 !border-b-0 pb-[max(env(safe-area-inset-bottom),var(--nav-gap,0px))]';
+/** 【补充说明】底部抽屉贴齐应用底边，宽度跟随 PopupBox 的 550px 受控上限；openBetSheet / openHistorySheet 传入 panel.class。 */
+export const BOTTOM_SHEET_PANEL = 'box-border w-full max-w-550px !rounded-b-0 !border-b-0 pb-[max(env(safe-area-inset-bottom),var(--nav-gap,0px))]';
 
 /**
  * 【补充说明】各游戏打开「下注设置」与「记录」两张底部抽屉的统一入口。

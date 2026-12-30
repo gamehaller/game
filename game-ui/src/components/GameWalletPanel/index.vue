@@ -116,7 +116,13 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ sign: []; changed: [] }>();
 
-const { t } = useI18n();
+const { t, te } = useI18n();
+/** 【补充说明】用途：把游戏钱包操作失败文案翻成当前语言；使用场景：提取、导出、导入失败；使用说明：命中 i18n key 才翻译，库抛出的原文保持原样。 */
+function walletErrorText(error: unknown): string {
+  const raw = (error as Error)?.message?.slice(0, 120) || '';
+  if (!raw) return t('操作失败请重试');
+  return te(raw) ? t(raw) : raw;
+}
 const backupActions = [{ mode: 'export', label: '导出' }, { mode: 'import', label: '导入' }] as const;
 
 /**
@@ -172,7 +178,7 @@ async function run(action: () => Promise<string>): Promise<void> {
     emit('changed');
   } catch (error) {
     failed.value = true;
-    message.value = (error as Error)?.message?.slice(0, 120) || t('操作失败请重试');
+    message.value = walletErrorText(error);
   } finally {
     busy.value = false;
   }

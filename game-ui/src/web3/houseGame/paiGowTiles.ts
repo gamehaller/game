@@ -29,7 +29,16 @@ export function isPaiGowTile(id: number): boolean {
 
 /** 这张牌的名字（「天」「杂九」…）。 */
 export function paiGowTileName(id: number): string {
-  return PAI_GOW_TILES[id]?.[0] ?? '';
+  return paiGowTileLabelKey(PAI_GOW_TILES[id]?.[0] ?? '');
+}
+
+/**
+ * 【补充说明】骨牌展示用的 i18n key。
+ * 使用场景：牌九牌桌牌名、PaiGowTile 无障碍名称。
+ * 使用说明：「和」牌与和局文案「和」不是同一条，展示时改用「和牌」。
+ */
+export function paiGowTileLabelKey(name: string): string {
+  return name === '和' ? '和牌' : name;
 }
 
 /**
@@ -41,7 +50,7 @@ export function paiGowTileFace(id: number) {
   const tile = PAI_GOW_TILES[id];
   if (!tile) return undefined;
   const group = id >> 1;
-  return { id: `t${id}`, name: tile[0], top: tile[1], bottom: tile[2], rank: Math.max(0, 15 - group), pair: `p${group}` };
+  return { id: `t${id}`, name: paiGowTileLabelKey(tile[0]), top: tile[1], bottom: tile[2], rank: Math.max(0, 15 - group), pair: `p${group}` };
 }
 
 /**

@@ -155,7 +155,7 @@ async function resolveKey(params: OpenParams): Promise<{ privateKey: string; rec
  */
 export async function openShadowWallet(params: OpenParams): Promise<ShadowWallet> {
   const { privateKey, recoverable } = await resolveKey(params);
-  const rpc = new ethers.providers.StaticJsonRpcProvider(params.rpcUrl, params.chainId);
+  const rpc = new ethers.providers.StaticJsonRpcProvider({ url: params.rpcUrl, skipFetchSetup: true }, params.chainId);
 
   let key = privateKey;
   let canRecover = recoverable;
@@ -227,7 +227,7 @@ export async function openShadowWallet(params: OpenParams): Promise<ShadowWallet
     pump: queue.pump,
     send: request => sender.send(request),
     exportEncrypted: (password: string) => {
-      if (!password || password.length < 8) throw new Error('备份密码至少 8 个字');
+      if (!password || password.length < 8) throw new Error('备份密码至少8个字');
       return new ethers.Wallet(key).encrypt(password);
     },
     async importKey(jsonOrKey: string, password?: string): Promise<void> {
