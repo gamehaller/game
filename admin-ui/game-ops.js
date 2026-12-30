@@ -101,6 +101,24 @@
     if (genesis && res.genesis !== genesis) return `这个 RPC 也是 chain ${Number(chainId)}，但创世区块和钱包的节点不同：是另一条用同一个 chain id 的链，游戏页会读不到合约。请换成钱包这条链的 RPC。`;
     return null;
   }
+  // What a page asks before it puts an RPC into a config (deploy.html, config.html). genesis: genesisOf's
+  // promise, which may never settle; changed runs after every answer, so the page looks again at
+  // what is in its field by then. Answers are kept per URL: a late one never counts for another URL.
+  function rpcGate(chainId, genesis, changed) {
+    const seen = new Map();
+    let ref; // undefined: still to come (the RPC may be another chain's); null: could not be read
+    genesis.then((h) => { ref = h; changed(); });
+    return {
+      waiting: () => ref === undefined,
+      // undefined: this RPC has not answered yet; else rpcProblem's sentence or null. While waiting(),
+      // null only means that the chain id fits.
+      problem(url) {
+        const res = seen.get(url);
+        if (res) return rpcProblem(res, chainId, ref);
+        rpcChainId(url).then((r) => { seen.set(url, r); changed(); });
+      },
+    };
+  }
   // Shows under an RPC field whether it serves chainId (and, with genesis, the wallet's chain);
   // reruns on every edit (call the returned function after setting the value from script).
   // genesis: a hash or a promise of one (genesisOf), or null.
@@ -1516,7 +1534,7 @@
   }
 
   window.GameOps = {
-    NATIVE, GAMES, OFFERED, CHAINS, rpcPicks, rpcChainId, rpcProblem, watchRpc, genesisOf, chainMeta, fillChainFields, KNOWN_FACTORIES, OLDER_FACTORIES, BATTLE_LIMITS, DRAW_LIMITS, BLACKJACK_LIMITS,
+    NATIVE, GAMES, OFFERED, CHAINS, rpcPicks, rpcChainId, rpcProblem, rpcGate, watchRpc, genesisOf, chainMeta, fillChainFields, KNOWN_FACTORIES, OLDER_FACTORIES, BATTLE_LIMITS, DRAW_LIMITS, BLACKJACK_LIMITS,
     FACTORY_ABI, ROUTER_ABI, COMMON_ABI, ACCESS_ABI, RAKE_ABI, MAX_RAKE_BPS, ACCESS_DENYLIST, ACCESS_ALLOWLIST, BATTLE_ABI, DRAW_ABI, BLACKJACK_ABI, FRUIT_ABI, ZJH_ABI, FRUIT_MAX_MULTIPLIER, ABI_BY_TYPE, ODDS_ABI, ERC20_ABI, ERR_IFACE,
     lsGet, lsSet, esc, short, gameByKey, gameByKind, nativeSymbol, errMsg,
     loadBytecode, implNameOf, verifyFactory, findImpl, findExtension, implCreationData, isBundled, implKey, detectGame, tokenInfo, fmt, parseAmount,

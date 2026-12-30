@@ -111,6 +111,9 @@
     <section class="card hidden" id="resultCard">
       <h2>完成</h2>
       <div id="results"></div>
+      <div id="outWait" class="banner info hidden"></div>
+      <div id="outErr" class="banner err hidden"></div>
+      <div id="outBox" class="hidden">
       <div class="banner info">下面的设定只有这一次部署的游戏。分批部署的话，到<a href="config.html">游戏页设定</a>把之前部署的和这次的合并成一份。</div>
       <h3 class="sub">自架游戏页（Vercel、Cloudflare Pages 或任何静态主机）</h3>
       <p class="hint" style="margin:0 0 8px">构建仓库里的 <code>game-ui/</code>（见它的 README），并把下面内容存成网站根目录的 <code>config.json</code>。游戏页就会自动找到这些合约。</p>
@@ -124,8 +127,9 @@
       <textarea id="envOut" readonly style="min-height:90px"></textarea>
       <div class="row" style="margin-top:8px">
         <button class="ghost" id="copyEnv">拷贝环境变量</button>
-        <button class="ghost" id="newJobBtn">再部署一组</button>
       </div>
+      </div>
+      <div class="row" style="margin-top:14px"><button class="ghost" id="newJobBtn">再部署一组</button></div>
     </section>
   </div>
 </div>
@@ -137,7 +141,11 @@ const G = window.GameOps;
 const { ethers } = window;
 const { NATIVE, GAMES, esc, short } = G;
 const $ = (id) => document.getElementById(id);
-const st = { w: null, factory: null, tokens: [], selected: new Set(["coin"]), gp: {}, durations: {}, job: null, running: false };
+const st = { w: null, factory: null, tokens: [], selected: new Set(["coin"]), gp: {}, durations: {}, job: null, running: false,
+  gate: null,         // G.rpcGate
+  filling: true,      // the page may still find an RPC to fill in (at most FILL_WAIT_MS)
+  rpcEmptied: false }; // the operator emptied the RPC field: it stays empty, also when the page is opened again
+const FILL_WAIT_MS = 15000; // the lookup waits for the wallet's block 0, which may never come; as long as G.gameFinder waits for it
 const SETUP_IFACE = new ethers.Interface([...new Set([...G.COMMON_ABI, ...G.BATTLE_ABI, ...G.DRAW_ABI, ...G.BLACKJACK_ABI, ...G.FRUIT_ABI, ...G.ZJH_ABI])]);
 // Single-multiplier games (setMultiplierBps(uint32)); lucky / dice overload it with more arguments.
 const MULT_IFACE = new ethers.Interface(["function setMultiplierBps(uint32)"]);
@@ -150,6 +158,7 @@ function toast(msg, isErr = false) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.add("hidden"), isErr ? 7000 : 3500);
 }
 const jobKey = () => `gameops_job:${st.w.chainId}:${st.w.account.toLowerCase()}`;
+const rpcEmptiedKey = () => `gameops_rpcemptied:${st.w.chainId}`;
 const saveJob = () => G.lsSet(jobKey(), st.job);
 
 // ===================== connect =====================
@@ -165,18 +174,29 @@ async function connect() {
   $("needWallet").classList.add("hidden"); $("main").classList.remove("hidden");
   // RPC and display fields: what this browser saved (typed before), else the chain's values
   // (G.fillChainFields: the page's chain list, else Chainlist checked against the wallet's chain).
-  $("rpcInput").value = G.lsGet(`gameops_rpc:${st.w.chainId}`, "");
+  // An RPC that was filled in is not saved as typed: a deployment kept here has the one it was made with.
+  const typed = G.lsGet(`gameops_rpc:${st.w.chainId}`, null); // null: never typed in, "": emptied
+  // config.html writes the RPC it filled in to the same key, so "emptied here" has its own.
+  if (typed === "") G.lsSet(rpcEmptiedKey(), true);
+  st.rpcEmptied = typed === "" || G.lsGet(rpcEmptiedKey(), false) === true;
+  $("rpcInput").value = st.rpcEmptied ? "" : typed ?? G.lsGet(jobKey(), null)?.config?.rpc ?? "";
   {
     const saved = G.lsGet(`gameops_display:${st.w.chainId}`, {});
     $("chainNameInput").value = saved.chainName || ""; $("nativeSymbolInput").value = saved.nativeSymbol || ""; $("explorerInput").value = saved.explorerUrl || "";
   }
   G.rpcPicks($("rpcPicks"), st.w.chainId, $("rpcInput"));
-  const rpcRun = G.watchRpc($("rpcInput"), st.w.chainId, $("rpcCheck"), G.genesisOf(st.w.provider));
+  const genesis = G.genesisOf(st.w.provider);
+  st.gate = G.rpcGate(st.w.chainId, genesis, renderOutput);
+  const rpcRun = G.watchRpc($("rpcInput"), st.w.chainId, $("rpcCheck"), genesis);
+  const filled = () => { st.filling = false; renderOutput(); };
+  setTimeout(filled, FILL_WAIT_MS); // an RPC filled in later is checked like any other, filled() runs again then
+  renderOutput(); // asks about the RPC now, so that the answer is there when the deployment is done
   showChain();
   st.impls = {}; st.exts = {};
   st.tokens = [{ address: NATIVE, info: await G.tokenInfo(st.w.provider, st.w.chainId, NATIVE), enabled: true }];
-  G.fillChainFields(st.w.chainId, st.w.provider, { rpc: $("rpcInput"), name: $("chainNameInput"), symbol: $("nativeSymbolInput"), explorer: $("explorerInput") }, $("chainMetaInfo"))
-    .then(() => { rpcRun(); showChain(); }, (e) => console.warn("fillChainFields", e));
+  G.fillChainFields(st.w.chainId, st.w.provider, { get rpc() { return st.rpcEmptied ? null : $("rpcInput"); }, name: $("chainNameInput"), symbol: $("nativeSymbolInput"), explorer: $("explorerInput") }, $("chainMetaInfo"))
+    .then(() => { rpcRun(); showChain(); }, (e) => console.warn("fillChainFields", e))
+    .finally(filled);
   try { st.bc = await G.loadBytecode(); } catch (e) { toast(G.errMsg(e), true); }
   renderGames(); renderTokens(); renderGameParams();
   st.shown = true;
@@ -404,7 +424,7 @@ $("gamePanes").onclick = (e) => {
 // On a chain not built in, this address is also where the games are looked up; the lookup takes it
 // out of what is saved below when it is another chain's (G.gameFinder setExplorer).
 $("explorerInput").onchange = () => { if (!G.CHAINS[st.w.chainId]) { st.explorerTyped = true; st.finder?.setExplorer($("explorerInput").value); } };
-$("rpcInput").oninput = () => { G.lsSet(`gameops_rpc:${st.w.chainId}`, $("rpcInput").value.trim()); $("chainMetaInfo").textContent = ""; $("chainMetaInfo").className = "hint"; };
+$("rpcInput").oninput = () => { const rpc = $("rpcInput").value.trim(); st.rpcEmptied = !rpc; G.lsSet(rpcEmptiedKey(), !rpc); G.lsSet(`gameops_rpc:${st.w.chainId}`, rpc); $("chainMetaInfo").textContent = ""; $("chainMetaInfo").className = "hint"; renderOutput(); };
 // Display fields of the generated config (blank = the page's chain list, else nothing).
 function displayFields() {
   const v = (id) => $(id).value.trim() || undefined;
@@ -713,17 +733,40 @@ function renderResults() {
       <a href="admin.html?router=${esc(r)}">管理</a></td></tr>`;
   }).join("");
   $("results").innerHTML = `<div class="banner ok">全部完成。合约 owner 是 <span class="mono">${esc(short(st.w.account))}</span>。</div><table class="kv">${rows}</table>`;
+  renderOutput();
+}
+// Why there is no config to take for the RPC now in the field: { wait } or { err }, else {}.
+// An empty field needs no check: the config then has no RPC and the game pages use the player's wallet.
+function rpcState(rpc) {
+  if (!rpc) return st.filling && !st.rpcEmptied ? { wait: "公开 RPC 这一栏是空的，正在查有没有可以自动带入的 RPC，查到会先核对再产生设定。最多等 15 秒，没有就产生不含 RPC 的设定。" } : {};
+  if (!/^https?:\/\/\S+$/i.test(rpc)) return { err: "公开 RPC 要填 http(s) 网址。" };
+  const bad = st.gate.problem(rpc);
+  if (bad) return { err: bad };
+  if (st.gate.waiting()) return { wait: "正在核对钱包节点的创世区块，确认公开 RPC 和钱包是同一条链后才会产生设定。一直没有结果的话，请换一个节点，或重新整理页面。" };
+  return bad === undefined ? { wait: "正在核对公开 RPC 是不是钱包这条链，确认后会自动产生设定，不用重新部署。" } : {};
+}
+// The only place that writes the config fields. Runs again whenever the RPC field or what is known
+// about it changes; the deployment and its addresses above do not depend on it.
+function renderOutput() {
+  const j = st.job, rpc = $("rpcInput").value.trim(), { wait, err } = rpcState(rpc);
+  const ready = j?.state === "done" && !wait && !err;
+  $("outWait").classList.toggle("hidden", !wait); $("outWait").textContent = wait || "";
+  $("outErr").classList.toggle("hidden", !err);
+  $("outErr").innerHTML = err ? `${esc(err)}<br>合约已经部署好，不用重新部署。请在上面第 4 步改「公开 RPC」这一栏，确认后会自动产生设定；同一个网址要再试一次，请重新整理页面。` : "";
+  $("outBox").classList.toggle("hidden", !ready);
+  for (const id of ["copyConfig", "copyGameConfig", "copyEnv"]) $(id).disabled = !ready;
+  if (!ready) { for (const id of ["configOut", "gameConfigOut", "envOut"]) $(id).value = ""; return; }
   // chainName, nativeSymbol and explorerUrl are optional extras (the game webserver's config.json
   // has none of them); tokens stays a list of addresses, which every reader expects.
   const chain = G.CHAINS[st.w.chainId];
   const tokens = j.config.tokens.map((t) => t.address);
   const d = j.config.display || {};
   const config = { chainId: st.w.chainId, chainName: d.chainName || chain?.name, nativeSymbol: d.nativeSymbol || chain?.symbol, explorerUrl: d.explorerUrl || chain?.explorer,
-    rpcUrl: j.config.rpc || undefined, routersV2: j.routers, tokens };
+    rpcUrl: rpc || undefined, routersV2: j.routers, tokens };
   for (const k of Object.keys(config)) if (config[k] === undefined) delete config[k];
   $("configOut").value = JSON.stringify(config, null, 2);
   $("gameConfigOut").value = JSON.stringify(config);
-  $("envOut").value = [`GAME_CHAIN_ID=${st.w.chainId}`, j.config.rpc ? `GAME_RPC_URL=${j.config.rpc}` : "# GAME_RPC_URL=<public RPC>",
+  $("envOut").value = [`GAME_CHAIN_ID=${st.w.chainId}`, rpc ? `GAME_RPC_URL=${rpc}` : "# GAME_RPC_URL=<public RPC>",
     ...Object.entries(j.routers).map(([k, r]) => `GAME_ROUTER_V2_${k.toUpperCase()}=${r}`), `GAME_TOKENS=${tokens.join(",")}`].join("\n");
 }
 const copy = (id) => navigator.clipboard.writeText($(id).value).then(() => toast("已拷贝"), () => { $(id).select(); toast("请手动拷贝（浏览器不允许写入剪贴板）", true); });

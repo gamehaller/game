@@ -136,8 +136,8 @@ const HTTP_URL = /^https?:\/\/\S+$/i;
 // cands: game key -> Map(router lowercase -> { router, owner, ts, from: Set, status, reason }); pick: key -> router or "".
 // autoEmpty: keys left "" because nothing verified was there (not the operator's 不放这款).
 // base: the config the page started from (its extra fields carry over); tokenOff: tokens unticked.
-const st = { rpcChk: new Map(), w: null, cands: new Map(), pick: {}, base: null, baseFrom: "", tokenOff: new Set(), tokens: [], checks: new Map(), autoEmpty: new Set(),
-  genesis: undefined }; // block 0 of the wallet's chain; undefined: still to come, null: could not be read
+const st = { w: null, cands: new Map(), pick: {}, base: null, baseFrom: "", tokenOff: new Set(), tokens: [], checks: new Map(), autoEmpty: new Set(),
+  gate: null }; // G.rpcGate: whether the public RPC is the wallet's chain
 const FROM_TEXT = { base: "目前设定", deploy: "这个浏览器部署的", chain: "链上查到", manual: "手动加入" };
 
 function toast(msg, isErr = false) {
@@ -189,7 +189,7 @@ async function start() {
   // Block 0 of the wallet's chain (read-only: of the RPC typed above): the public RPC must have the same.
   // Not waited for here (a node may never answer); until it comes output() makes no config.
   const genesis = G.genesisOf(st.w.provider);
-  genesis.then((h) => { st.genesis = h; output(); });
+  st.gate = G.rpcGate(st.w.chainId, genesis, output);
   output();
   G.rpcPicks($("rpcPicks"), st.w.chainId, $("rpcInput"));
   st.rpcRun = G.watchRpc($("rpcInput"), st.w.chainId, $("rpcCheck"), genesis);
@@ -389,7 +389,7 @@ async function refresh() {
 
 function output() {
   // Block 0 still to come: the RPC may be another chain's, so there is nothing to take from here yet.
-  const waiting = st.genesis === undefined;
+  const waiting = st.gate.waiting();
   $("outWait").classList.toggle("hidden", !waiting);
   for (const b of $("outBox").querySelectorAll("button")) b.disabled = waiting;
   if (waiting) for (const id of ["configOut", "gameConfigOut", "envOut"]) $(id).value = "";
@@ -406,13 +406,11 @@ function output() {
   if (explorer && !HTTP_URL.test(explorer)) errs.push("区块浏览器网址要是 http(s) 网址。");
   // The RPC must serve this chain (a mainnet URL with a testnet config reads empty contracts).
   if (!errs.length) {
-    const res = st.rpcChk.get(rpc);
-    if (!res) {
-      G.rpcChainId(rpc).then((r) => { st.rpcChk.set(rpc, r); output(); });
+    const bad = st.gate.problem(rpc);
+    if (bad === undefined) {
       $("outErr").classList.add("hidden"); $("outBox").classList.add("hidden");
       return;
     }
-    const bad = G.rpcProblem(res, st.w.chainId, st.genesis);
     if (bad) errs.push(bad);
   }
   $("outErr").innerHTML = errs.map(esc).join("<br>");
