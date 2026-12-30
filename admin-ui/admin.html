@@ -271,6 +271,8 @@ async function openRouter(addr) {
     const r = new ethers.Contract(addr, G.ROUTER_ABI, p);
     const owner = await r.owner();
     const det = await G.detectGame(p, addr);
+    stopData(); // a reading of the statistics of the game before stops
+    if (st.router !== ethers.getAddress(addr)) for (const k in st.dataCache) if (st.dataCache[k].redone) delete st.dataCache[k]; // 从链上重算 holds until another game is chosen
     st.router = ethers.getAddress(addr);
     st.owner = owner;
     st.det = det;
@@ -547,7 +549,8 @@ function renderOverview() {
 }
 
 // ---------- data: activity and revenue from the router's own events ----------
-// Read in the browser with eth_getLogs over the chosen period (no indexer, no server).
+// Read in the browser over the chosen period (no indexer, no server): from the chain's block explorer when
+// there is one and its answer proves complete, else with eth_getLogs through the wallet.
 // Players = addresses that placed a bet (not the game wallet that sends reveals/claims).
 // Revenue = player stakes - payouts to players (refunds come back as payouts, so they net out).
 const BET_SIG = {
@@ -575,56 +578,227 @@ st.dataDays = 30; st.dataCache = {}; st.dataTok = null;
 
 const dayKey = (ts) => { const d = new Date(ts * 1000), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 
-async function blockAtTime(p, ts, latest) {
+// The first block of time ts or later. near: a block thought to be close to it, which saves most of the search
+// when it is and changes nothing when it is not.
+async function blockAtTime(p, ts, latest, live = () => {}, near = null) {
   let lo = 0, hi = latest.number;
   if (Number(latest.timestamp) <= ts) return hi;
-  const tsOf = async (n) => Number((await p.getBlock(n)).timestamp);
-  if ((await tsOf(0)) >= ts) return 0;
-  while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); if ((await tsOf(mid)) < ts) lo = mid; else hi = mid; }
+  const early = async (n) => { const b = await p.getBlock(n); live(); return Number(b.timestamp) < ts; };
+  if (near > 0 && near < hi) {
+    for (let d = 1, n = near, up = await early(near); ; d *= 4) { // walk away from near until the time is passed
+      if (up) lo = n; else hi = n;
+      n = up ? near + d : near - d;
+      if (n <= 0 || n >= latest.number || (await early(n)) !== up) { if (n > 0 && n < latest.number) { if (up) hi = n; else lo = n; } break; }
+    }
+  }
+  if (lo === 0 && !(await early(0))) return 0;
+  while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); if (await early(mid)) lo = mid; else hi = mid; }
   return hi;
 }
 
-async function scanData(days, onProgress) {
-  const p = st.w.provider, key = st.game.key;
-  const sigs = [BET_SIG[key], ...PAY_SIGS, ...(key === "fruit" ? [FRUIT_PAY] : []), ...HOUSE_SIGS];
+// How this game's bets are counted on chain: their ids run from 1 without a gap (++nextBetId, ++nextRoundId,
+// ++nextSpinId in the contracts), so the counter says which bets a list of events must hold.
+const BET_COUNT = { draw: "betCount", fruit: "spinCount" };
+
+// One reading of one game. Everything it needs is fixed here: whatever is chosen on the page meanwhile, it
+// goes on about the same router or stops (live() throws once a newer reading or another game took over).
+function dataSource(days, live, onProgress, stop) {
+  const key = st.game.key, sigs = [BET_SIG[key], ...PAY_SIGS, ...(key === "fruit" ? [FRUIT_PAY] : []), ...HOUSE_SIGS];
   const iface = new ethers.Interface(sigs);
-  const topics = [sigs.map((x) => iface.getEvent(x.slice(6, x.indexOf("("))).topicHash)];
-  const latest = await p.getBlock("latest");
-  const now = Number(latest.timestamp);
-  let from = await blockAtTime(p, now - days * 86400, latest);
-  const created = G.lsGet(createdKey(st.router), null);
-  if (created?.block) from = Math.max(from, created.block);
-  const to = latest.number, raw = [];
-  const tsCache = new Map([[to, now]]);
-  const tsOf = async (n) => { if (!tsCache.has(n)) tsCache.set(n, Number((await p.getBlock(n)).timestamp)); return tsCache.get(n); };
+  return { w: st.w, finder: st.finder, router: st.router, p: st.w.provider, iface, days, live, onProgress, stop,
+    topics: sigs.map((x) => iface.getEvent(x.slice(6, x.indexOf("("))).topicHash), // the bet first
+    count: new ethers.Contract(st.router, [`function ${BET_COUNT[st.game.type] || "roundCount"}() view returns (uint256)`], st.w.provider).getFunction(BET_COUNT[st.game.type] || "roundCount"),
+    created: G.lsGet(createdKey(st.router), null)?.block || 0 };
+}
+
+// The block explorer when there is one and its answer holds, else the chain; never half of each, but for the
+// newest blocks the explorer has not got yet. { recs, now, from, to, days, source, host, tail, reason }
+// Throws the chain's error, with `reason`: why the explorer was not used.
+async function scanData(s) {
+  const { live, onProgress } = s;
+  // SCAN.seconds is for all of the explorer's part, its checks on the chain included: what is still out then is
+  // not waited for, and an answer that comes later no longer counts (live() throws).
+  const until = Date.now() + SCAN.seconds * 1000, inTime = () => { live(); if (Date.now() > until) giveUp(SLOW); };
+  let reason, timer;
+  try { return await Promise.race([fromExplorer({ ...s, until, live: inTime }), new Promise((_, no) => { timer = setTimeout(() => no(Object.assign(new Error(SLOW), { shown: SLOW })), until - Date.now()); })]); }
+  catch (e) { live(); reason = e.shown || G.errMsg(e); }
+  finally { clearTimeout(timer); }
+  onProgress(0, "chain");
+  try { return { ...(await fromChain(s)), source: "chain", reason }; } catch (e) { live(); throw Object.assign(new Error(chainWhy(e)), { reason }); }
+}
+const chainWhy = (e) => e?.error?.message || G.errMsg(e); // the node's own words when ethers has none
+const toRec = (s, l, ts) => {
+  const ev = s.iface.parseLog(l); if (!ev) return null;
+  const kind = ev.name === "HouseFunded" ? "fund" : ev.name === "HouseWithdrawn" ? "wd" : /^Payout/.test(ev.name) ? "pay" : "bet";
+  const who = kind === "fund" ? ev.args.from : kind === "wd" ? ev.args.to : ev.args.player;
+  return { kind, ts, block: l.blockNumber, who: who.toLowerCase(), token: ethers.getAddress(ev.args.token), amount: ev.args.amount };
+};
+
+// The router's counted events of [from, to] with eth_getLogs: ranges double while they work, halve when refused.
+async function chainLogs(s, from, to, each) {
   let step = 5000;
   for (let a = from; a <= to;) {
     const b = Math.min(to, a + step - 1);
     let logs;
-    try { logs = await p.getLogs({ address: st.router, topics, fromBlock: a, toBlock: b }); }
-    catch (e) { if (step <= 100) throw e; step = Math.max(100, Math.floor(step / 2)); continue; }
+    try { logs = await s.p.getLogs({ address: s.router, topics: [s.topics], fromBlock: a, toBlock: b }); }
+    catch (e) { s.live(); if (step <= 100) throw e; step = Math.max(100, Math.floor(step / 2)); continue; }
+    s.live();
+    await each(logs, a, b);
+    a = b + 1;
+    if (step < 50000 && logs.length < 2000) step *= 2;
+  }
+}
+
+async function fromChain(s) {
+  const { p, days, live } = s;
+  const latest = await p.getBlock("latest"); live();
+  const now = Number(latest.timestamp);
+  const from = Math.max(await blockAtTime(p, now - days * 86400, latest, live), s.created);
+  const to = latest.number, raw = [];
+  const tsCache = new Map([[to, now]]);
+  const tsOf = async (n) => { if (!tsCache.has(n)) tsCache.set(n, Number((await p.getBlock(n)).timestamp)); return tsCache.get(n); };
+  await chainLogs(s, from, to, async (logs, a, b) => {
     if (logs.length) {
       const [ta, tb] = await Promise.all([tsOf(a), tsOf(b)]);
       for (const l of logs) raw.push({ l, ts: b === a ? ta : Math.round(ta + (l.blockNumber - a) * (tb - ta) / (b - a)) });
     }
-    a = b + 1;
-    if (step < 50000 && logs.length < 2000) step *= 2;
-    onProgress(to === from ? 1 : (Math.min(a, to) - from) / (to - from));
-  }
+    live(); s.onProgress(to === from ? 1 : (Math.min(b + 1, to) - from) / (to - from), "chain");
+  });
   // Few distinct blocks: exact timestamps instead of the interpolated ones.
   const blocks = [...new Set(raw.map((r) => r.l.blockNumber))];
   if (blocks.length <= 300) {
-    for (let i = 0; i < blocks.length; i += 8) await Promise.all(blocks.slice(i, i + 8).map(tsOf));
+    for (let i = 0; i < blocks.length; i += 8) { await Promise.all(blocks.slice(i, i + 8).map(tsOf)); live(); }
     for (const r of raw) r.ts = tsCache.get(r.l.blockNumber);
   }
-  const recs = [];
-  for (const { l, ts } of raw) {
-    const ev = iface.parseLog(l); if (!ev) continue;
-    const kind = ev.name === "HouseFunded" ? "fund" : ev.name === "HouseWithdrawn" ? "wd" : /^Payout/.test(ev.name) ? "pay" : "bet";
-    const who = kind === "fund" ? ev.args.from : kind === "wd" ? ev.args.to : ev.args.player;
-    recs.push({ kind, ts, who: who.toLowerCase(), token: ethers.getAddress(ev.args.token), amount: ev.args.amount });
+  return { recs: raw.map(({ l, ts }) => toRec(s, l, ts)).filter(Boolean), now, from, to, days };
+}
+
+// ---- the same from the block explorer (Blockscout's logs API; only for these statistics) ----
+// Its rows carry their block's own time, so nothing is estimated. What makes a list count as complete:
+//   - every page starts with the last block of the one before, which must come back whole. A page with nothing
+//     new may have been cut short inside that block (how many rows a page has is not said, and may change): the
+//     block is compared with the chain, and reading goes on after it. It ends at the period's end or at a page
+//     the explorer says is empty, which is not cut short;
+//   - the bets in it are exactly the ids the contract's counter says, and the one before them is on the chain,
+//     in a block before the period;
+//   - its last OVERLAP blocks hold the same events as the chain, which also gives the blocks after its head;
+//   - times never go back, and those of the first and last event in these blocks, and of the bet before the
+//     period, are their blocks' own.
+// Further back nothing else is compared: a payout, deposit or withdrawal that is missing, made up, doubled or
+// changed, a bet's amount or player would not be noticed; nor would a time between two that were looked up.
+// The page says so and offers 从链上重算.
+const SCAN = { overlap: 500, behind: 4500, requests: 60, timeouts: 3, wait: 12, seconds: 45, tailBlocks: 300, finder: 10 };
+const giveUp = (why) => { throw Object.assign(new Error(why), { shown: why }); };
+const BAD_SHAPE = "区块浏览器回应的格式不对", MISSING = "区块浏览器的纪录有漏", MISMATCH = "区块浏览器的资料和这条链不一致", SLOW = "区块浏览器回应太慢";
+
+async function fromExplorer(s) {
+  const { p, days, live, router, until } = s;
+  // The same address and checks as 找回游戏. A chain of CHAINS has it built in; elsewhere gameFinder may still be looking it up.
+  let api = G.explorerApi(s.w.chainId, "");
+  if (!api && !G.CHAINS[s.w.chainId]) {
+    if (!s.finder.state.done) { await Promise.race([new Promise((r) => s.finder.onChange((x) => x.done && r())), new Promise((r) => setTimeout(r, SCAN.finder * 1000))]); live(); }
+    api = s.finder.state.api;
   }
-  return { recs, now, from, to, days };
+  if (!api || api.bad || s.finder.wrongExplorer(api.url)) giveUp("这条链没有可用的区块浏览器");
+
+  let requests = 0, timeouts = 0;
+  const ask = async (params) => { // one at a time; anything but a clear answer ends the attempt
+    if (++requests > SCAN.requests) giveUp("区块浏览器的纪录太多");
+    const left = until - Date.now(), wait = SCAN.wait * 1000;
+    try { return await G.readExplorer(api, params, s.stop, Math.max(1, Math.min(wait, left))); }
+    catch (e) { if (e.timeout && left < wait) giveUp(SLOW); if (e.timeout && ++timeouts < SCAN.timeouts) throw e; giveUp(e.message); }
+    finally { live(); }
+  };
+  const num = (v) => (typeof v === "string" && /^(0x[0-9a-f]*|\d+)$/i.test(v) ? Number(v === "0x" ? 0 : v) : NaN); // Blockscout writes 0 as "0x"
+  const isHex = (v, n) => typeof v === "string" && (n ? v.length === 2 + 2 * n : true) && /^0x([0-9a-f]{2})*$/i.test(v);
+  // Rows of [a, b], checked one by one, oldest first.
+  const rowsOf = async (a, b, more = {}) => {
+    const j = await ask({ module: "logs", action: "getLogs", address: router, fromBlock: a, toBlock: b, ...more }), rows = j?.result;
+    if (!Array.isArray(rows)) giveUp(BAD_SHAPE);
+    if (!rows.length && !/^no (logs|records) found$/i.test(String(j.message || "").trim())) giveUp(BAD_SHAPE);
+    let n0 = a, t0 = a < from ? 0 : since;
+    return rows.map((x) => {
+      const l = { blockNumber: num(x?.blockNumber), index: num(x?.logIndex), ts: num(x?.timeStamp), transactionHash: x?.transactionHash, data: x?.data, topics: Array.isArray(x?.topics) ? x.topics.filter((t) => t !== null) : [] };
+      if (!(l.blockNumber >= n0 && l.blockNumber <= b && l.ts >= t0 && l.ts <= now && l.index >= 0) || !isHex(l.transactionHash, 32) || !isHex(l.data) || !l.topics.every((t) => isHex(t, 32))
+        || String(x.address).toLowerCase() !== router.toLowerCase()) giveUp(BAD_SHAPE);
+      n0 = l.blockNumber; t0 = l.ts;
+      return l;
+    });
+  };
+  const idOf = (l) => `${l.transactionHash}:${l.index}`.toLowerCase(), sameLog = (x, y) => x.blockNumber === y.blockNumber && x.data.toLowerCase() === y.data.toLowerCase() && x.topics.join().toLowerCase() === y.topics.join().toLowerCase();
+
+  // Where both sides stand. The counter is read at the block the reading ends with, right away: nodes drop old state.
+  const latest = await p.getBlock("latest"); live();
+  const now = Number(latest.timestamp), to = latest.number, since = now - days * 86400;
+  const count = await s.count({ blockTag: to }).then(Number).catch(() => null); live();
+  if (!Number.isSafeInteger(count)) giveUp("读不到合约的注单总数，无法核对区块浏览器");
+  const reply = async (params) => { try { return await ask(params); } catch (e) { giveUp(e.message); } }; // nothing to make smaller
+  const head = num((await reply({ module: "block", action: "eth_block_number" }))?.result);
+  if (!Number.isSafeInteger(head)) giveUp(BAD_SHAPE);
+  if (to - head > SCAN.behind) giveUp("区块浏览器的进度落后太多");
+  const end = Math.min(head, to);
+  // The period's first block. The explorer only says where to look; the chain's block times decide.
+  let from = s.created;
+  if (!from || Number((await p.getBlock(from)).timestamp) < since) {
+    const near = num((await reply({ module: "block", action: "getblocknobytime", timestamp: since, closest: "before" }))?.result?.blockNumber);
+    if (!Number.isSafeInteger(near)) giveUp(BAD_SHAPE);
+    from = await blockAtTime(p, since, latest, live, near);
+  }
+  live();
+
+  // ---- every event of the router in [from, end] ----
+  const got = new Map(); // idOf -> log
+  let a = from, span = Math.max(1, end - from + 1), page = [];
+  while (a <= end) {
+    const b = Math.min(end, a + span - 1);
+    let rows;
+    try { rows = await rowsOf(a, b); } catch (e) { if (!e.timeout) throw e; if (span === 1) giveUp(e.message); span = Math.max(1, Math.floor(span / 4)); continue; } // less at a time
+    const ids = new Set(rows.map(idOf)), before = got.size;
+    for (const l of page) if (l.blockNumber === a && !ids.has(idOf(l))) giveUp(MISSING);
+    for (const l of rows) { const k = idOf(l), x = got.get(k); if (x && !(sameLog(x, l) && x.ts === l.ts)) giveUp(BAD_SHAPE); got.set(k, l); }
+    if (got.size > before) { page = rows; a = rows.at(-1).blockNumber; } // the rest of this block may be on the next page
+    else if (rows.length) { // only block a again: all of it, or as much as fits a page? The chain tells
+      const block = await p.getLogs({ address: router, fromBlock: a, toBlock: a }); live();
+      if (block.length !== ids.size || !block.every((l) => { const x = got.get(idOf(l)); return x && sameLog(x, l); })) giveUp(MISSING);
+      page = []; a++;
+    } else { page = []; a = b + 1; span *= 2; }
+    s.onProgress((Math.min(a, end) - from) / Math.max(1, end - from), "explorer");
+  }
+  const counted = (l) => s.topics.includes(l.topics[0]?.toLowerCase());
+  const all = [...got.values()], logs = all.filter(counted); // by block, as they were read
+  if (all.some((l, i) => i && l.ts < all[i - 1].ts)) giveUp(BAD_SHAPE); // rowsOf sees one page
+
+  // ---- the newest blocks from the chain; where both have them they must agree ----
+  const near = Math.max(from, end - SCAN.overlap + 1), tail = [];
+  await chainLogs(s, near, to, (x) => { tail.push(...x); });
+  const seen = tail.filter((l) => l.blockNumber <= end), mine = logs.filter((l) => l.blockNumber >= near);
+  if (seen.length !== mine.length || !seen.every((l) => { const x = got.get(idOf(l)); return x && sameLog(x, l); })) giveUp(MISSING);
+  const fresh = tail.filter((l) => l.blockNumber > end), blocks = [...new Set(fresh.map((l) => l.blockNumber))], times = new Map();
+  if (blocks.length > SCAN.tailBlocks) giveUp("区块浏览器的进度落后太多");
+  for (let i = 0; i < blocks.length; i += 8) { await Promise.all(blocks.slice(i, i + 8).map(async (n) => times.set(n, Number((await p.getBlock(n)).timestamp)))); live(); }
+  for (const l of fresh) logs.push({ blockNumber: l.blockNumber, index: l.index, topics: l.topics, data: l.data, transactionHash: l.transactionHash, ts: times.get(l.blockNumber) });
+
+  // ---- no bet missing: ids first..count, each once, and bet first-1 lies before the period ----
+  const bets = logs.filter((l) => l.topics[0].toLowerCase() === s.topics[0]).map((l) => Number(BigInt(l.topics[1] ?? 0))).sort((x, y) => x - y);
+  const first = count - bets.length + 1;
+  if (first < 1 || !bets.every((id, i) => id === first + i)) giveUp(MISSING);
+  // One event looked up on the chain: that bet or, without one, any event of the router. It also shows that
+  // the explorer is this chain's. Its time, and those of the first and last event of the newest blocks, must be
+  // their blocks' own: the times between these two then lie between them.
+  let mark = null;
+  if (first > 1) {
+    mark = (await rowsOf(0, from - 1, { topic0: s.topics[0], topic1: ethers.toBeHex(first - 1, 32), topic0_1_opr: "and" }).catch((e) => giveUp(e.message)))[0];
+    if (mark && !(mark.topics[0]?.toLowerCase() === s.topics[0] && BigInt(mark.topics[1] ?? 0) === BigInt(first - 1))) giveUp(BAD_SHAPE);
+  } else mark = all[0] || (from > 0 ? (await rowsOf(0, from - 1).catch((e) => giveUp(e.message)))[0] : null);
+  if (!mark) giveUp(MISSING);
+  const looked = new Set([mark, all.find((l) => l.blockNumber >= near), all.at(-1)].filter(Boolean)), timed = async (l) => Number((await p.getBlock(l.blockNumber))?.timestamp) === l.ts;
+  const [there, ...right] = await Promise.all([p.getLogs({ address: router, topics: [mark.topics[0] ?? null], fromBlock: mark.blockNumber, toBlock: mark.blockNumber }), ...[...looked].map(timed)]); live();
+  if (right.includes(false) || !there.some((l) => idOf(l) === idOf(mark) && sameLog(l, mark))) giveUp(MISMATCH);
+
+  logs.sort((x, y) => x.blockNumber - y.blockNumber || x.index - y.index); // as the chain lists them
+  let recs;
+  try { recs = logs.map((l) => toRec(s, l, l.ts)); } catch { giveUp(BAD_SHAPE); }
+  return { recs, now, from, to, days, source: "explorer", host: new URL(api.url).host, tail: to - end };
 }
 
 function aggregate(d) {
@@ -660,22 +834,75 @@ function barChart(vals, labels, color) {
   }).join("") + `<line x1="0" x2="100" y1="38" y2="38" stroke="rgba(247,233,200,.25)" stroke-width=".3"/></svg>`;
 }
 
-async function renderData(force = false) {
-  const days = st.dataDays, ck = `${st.router}:${days}`;
-  const head = `<div class="row" style="justify-content:space-between;margin-bottom:12px">
+// What the chain (now) says otherwise than the explorer did (was), by token, over the blocks both cover: totals,
+// bets and players. Not the days: over 300 blocks the chain reading estimates them.
+const DATA_ITEMS = [["bets", "注数"], ["bet", "玩家下注"], ["pay", "派彩"], ["fund", "注资"], ["wd", "提现"], ["who", "下注的钱包"]];
+function dataDiff(was, now) {
+  const from = Math.max(was.from, now.from), to = Math.min(was.to, now.to), out = [];
+  const [x, y] = [was, now].map((d) => { const m = new Map();
+    for (const r of d.recs) { if (r.block < from || r.block > to) continue;
+      if (!m.has(r.token)) m.set(r.token, { bets: 0, bet: 0n, pay: 0n, fund: 0n, wd: 0n, who: new Set() });
+      const t = m.get(r.token); t[r.kind] += r.amount; if (r.kind === "bet") { t.bets++; t.who.add(r.who); } }
+    return m; });
+  for (const token of new Set([...x.keys(), ...y.keys()])) for (const [k, name] of DATA_ITEMS) {
+    const [p, q] = [x, y].map((m) => m.get(token)?.[k]);
+    if (k !== "who" ? (p || 0n) != (q || 0n) : [...(p || [])].sort().join() !== [...(q || [])].sort().join()) out.push({ token, k, name, was: p, now: q });
+  }
+  return out;
+}
+const diffText = ({ token, k, name, was, now }) => { const i = tokInfo(token), v = (x) => (k === "who" ? x?.size || 0 : k === "bets" ? x || 0 : G.fmt(x || 0n, i));
+  return k === "who" && v(was) === v(now) ? `${esc(i.symbol)} ${name}（地址不同）` : `${esc(i.symbol)} ${name}（区块浏览器 ${esc(v(was))}，链上 ${esc(v(now))}）`; };
+const csvSource = (res) => (res.source === "explorer" ? `block explorer; bet count and events of the last ${SCAN.overlap} blocks checked against the chain; earlier amounts / payouts / funding / withdrawals / players and all but a few times as the explorer gives them`
+  : res.redone ? "chain; recalculated on request" : "chain");
+
+// st.dataRun: the one reading under way, { ck, redo, ctl, done }. Another one, another period or another game ends it:
+// it then asks nothing more, shows nothing and keeps nothing.
+function stopData() { st.dataRun?.ctl.abort(); st.dataRun = null; }
+async function readData(ck, days, redo) {
+  const run = (st.dataRun = { ck, redo, ctl: new AbortController(), done: "" }), mine = () => st.dataRun === run;
+  const live = () => { if (!mine()) throw run; };
+  const s = dataSource(days, live, (f, src) => { run.done = `${redo ? "从链上重算近" : src === "chain" ? "从链上读取近" : "从区块浏览器读取近"} ${days} 天的事件… ${Math.round(f * 100)}%`; const el = $("dataProg"); if (el && mine()) el.textContent = run.done; }, run.ctl.signal);
+  const was = st.dataCache[ck];
+  try {
+    const res = redo ? { ...(await fromChain(s)), source: "chain", redone: true } : await scanData(s);
+    live();
+    if (redo) res.diff = dataDiff(was, res);
+    st.dataCache[ck] = res; st.dataRun = null;
+  } catch (e) {
+    if (!mine()) return false;
+    st.dataRun = null;
+    if (redo) was.redoErr = chainWhy(e);
+    else { $("dataPane").innerHTML = dataHead(days) + `<div class="banner err">读取事件失败：${esc(G.errMsg(e))}。钱包连的节点可能不支持这么大范围的查询，请改短期间再试。${e.reason ? `没有用区块浏览器，原因：${esc(e.reason)}。` : ""}</div>`; return false; }
+  }
+  return !document.querySelector('[data-pane="data"]').classList.contains("hidden");
+}
+const dataHead = (days) => `<div class="row" style="justify-content:space-between;margin-bottom:12px">
       <div class="seg" role="group" aria-label="期间">${DATA_RANGES.map((n) => `<button type="button" data-days="${n}" aria-pressed="${n === days}">近 ${n} 天</button>`).join("")}</div>
       <button class="ghost" id="dataRefresh">重新读取</button></div>`;
-  const d = st.dataCache[ck];
-  if (!d || force) {
-    $("dataPane").innerHTML = head + `<div class="banner info" id="dataProg">从链上读取近 ${days} 天的事件…</div>`;
-    try {
-      st.dataCache[ck] = await scanData(days, (f) => { const el = $("dataProg"); if (el) el.textContent = `从链上读取近 ${days} 天的事件… ${Math.round(f * 100)}%`; });
-    } catch (e) {
-      $("dataPane").innerHTML = head + `<div class="banner err">读取事件失败：${esc(G.errMsg(e))}。钱包连的节点可能不支持这么大范围的查询，请改短期间再试。</div>`;
-      return;
-    }
-    if (st.dataDays !== days || !$("panel") || document.querySelector('[data-pane="data"]').classList.contains("hidden")) return;
+
+// how: "again" (重新读取: the numbers before are gone, so they cannot pass for new ones) or "redo" (从链上重算: they
+// stay until the chain's are there); without it, what is known or being read is shown.
+async function renderData(how = "") {
+  const days = st.dataDays, ck = `${st.router}:${days}`, going = st.dataRun?.ck === ck;
+  if (how === "redo") {
+    if (going || st.dataCache[ck]?.source !== "explorer") return;
+    stopData(); st.dataCache[ck].redoErr = "";
+    const read = readData(ck, days, true); paintData(ck, days);
+    if (await read) paintData(ck, days);
+    return;
   }
+  if (how) delete st.dataCache[ck];
+  else if (going && !st.dataRun.redo) return; // its progress is on the page
+  if (how || !going) stopData();
+  if (!st.dataCache[ck]) {
+    $("dataPane").innerHTML = dataHead(days) + `<div class="banner info" id="dataProg">读取近 ${days} 天的事件…</div>`;
+    if (!(await readData(ck, days, false))) return;
+  }
+  paintData(ck, days);
+}
+
+function paintData(ck, days) {
+  const head = dataHead(days), redoing = st.dataRun?.ck === ck;
   const res = st.dataCache[ck], agg = aggregate(res);
   const toks = [...agg.tokens.keys()];
   if (!st.dataTok || !toks.includes(st.dataTok)) st.dataTok = toks[0] || null;
@@ -709,20 +936,28 @@ async function renderData(force = false) {
       </div>
       <div class="tablewrap" style="margin-top:12px"><table class="grid"><thead><tr><th>日期</th><th>活跃玩家</th><th>注数</th><th>下注（${esc(info.symbol)}）</th><th>派彩</th><th>毛利</th></tr></thead><tbody>${dailyRows || `<tr><td colspan="6" class="hint">这段期间没有下注。</td></tr>`}</tbody></table></div><p class="hint" style="margin:6px 0 0">明细只列有下注的日子。</p>
       <div class="row" style="margin-top:10px"><button class="ghost" id="dataCsv">下载每日报表 CSV</button></div>` : ""}
-    <p class="hint" style="margin-top:12px">直接从链上事件计算（区块 ${res.from}～${res.to}，日期依浏览器时区）。玩家＝下注的钱包；毛利＝玩家下注 − 派彩（退款算在派彩里）；未开奖的注单尚未派彩，所以最近一天的毛利可能偏高。</p>`;
+    <p class="hint" id="dataSrc" data-src="${res.source}" style="margin-top:12px">${res.source === "explorer"
+      ? `资料来源：区块浏览器（${esc(res.host)}）${res.tail ? `，它还没有的最新 ${res.tail} 个区块由链上补齐` : ""}。下注笔数和最近 ${SCAN.overlap} 个区块的事件内容已和链上核对；更早的金额、派彩、注资、提现和玩家以区块浏览器为准；时间也是，只抽查几笔。`
+      : res.redone ? "资料来源：链上读取（钱包连的节点），依你的要求从链上重算。"
+      : `资料来源：链上读取（钱包连的节点）。没有用区块浏览器，原因：${esc(res.reason)}。`}</p>
+    ${res.source === "explorer" ? `<div class="row" style="margin-top:8px"><button class="ghost" id="dataRedo"${redoing ? " disabled" : ""}>从链上重算</button>${redoing ? `<span class="hint" id="dataProg">${esc(st.dataRun.done || "从链上重算…")}</span>` : ""}</div>` : ""}
+    ${res.redoErr && !redoing ? `<div class="banner err" id="dataRedoErr" style="margin-top:8px">从链上重算失败：${esc(res.redoErr)}。画面仍是区块浏览器的结果。</div>` : ""}
+    ${res.diff?.length ? `<div class="banner warn" id="dataDiff" style="margin-top:8px">和区块浏览器的数字不同，以链上为准：${res.diff.map(diffText).join("、")}。</div>` : ""}
+    <p class="hint" style="margin-top:6px">从链上事件计算（区块 ${res.from}～${res.to}，日期依浏览器时区）。玩家＝下注的钱包；毛利＝玩家下注 − 派彩（退款算在派彩里）；未开奖的注单尚未派彩，所以最近一天的毛利可能偏高。</p>`;
 }
 
 $("dataPane").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.days) { st.dataDays = Number(b.dataset.days); return renderData(); }
   if (b.dataset.dtok) { st.dataTok = b.dataset.dtok; return renderData(); }
-  if (b.id === "dataRefresh") return renderData(true);
+  if (b.id === "dataRefresh") return renderData("again");
+  if (b.id === "dataRedo") return renderData("redo");
   if (b.id === "dataCsv") {
     const res = st.dataCache[`${st.router}:${st.dataDays}`], agg = aggregate(res);
-    const lines = [["date", "game", "router", "active_players", "bets", "token", "staked", "paid", "house_gross"].join(",")];
+    const lines = [["date", "game", "router", "active_players", "bets", "token", "staked", "paid", "house_gross", "source"].join(",")];
     for (const [k, x] of [...agg.daily.entries()].sort()) for (const [a, y] of x.tok) {
       const i = tokInfo(a), u = (v) => ethers.formatUnits(v, i.decimals);
-      lines.push([k, st.game.key, st.router, x.players.size, x.bets, i.symbol, u(y.bet), u(y.pay), u(y.bet - y.pay)].join(","));
+      lines.push([k, st.game.key, st.router, x.players.size, x.bets, i.symbol, u(y.bet), u(y.pay), u(y.bet - y.pay), csvSource(res)].join(","));
     }
     const url = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/csv" }));
     const a = document.createElement("a"); a.href = url; a.download = `${st.game.key}-${st.dataDays}d.csv`; a.click();

@@ -1067,6 +1067,24 @@
     return { txs: txs.slice(-MAX_LEADS), full: txs.length > MAX_LEADS || rows.length >= EXPLORER_ROWS };
   }
 
+  // One question to the same API for admin.html's statistics: the reply's JSON, or an Error with a reason to
+  // show (timeout: true when nothing came in `ms`; the caller may then ask for less, never repeat it).
+  // stop: an AbortSignal of the caller's; the request ends with it.
+  async function readExplorer(api, params, stop, ms = 12000) {
+    const u = new URL("api", api.url), ctl = new AbortController(), end = () => ctl.abort(), timer = setTimeout(end, ms);
+    stop?.addEventListener("abort", end); if (stop?.aborted) end();
+    for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+    try {
+      const r = await fetch(u, { signal: ctl.signal, cache: "no-store", credentials: "omit" });
+      if (r.status === 429) throw new Error("区块浏览器限制查询次数");
+      if (!r.ok) throw new Error(`区块浏览器回应 HTTP ${r.status}`);
+      return await r.json();
+    } catch (e) {
+      if (ctl.signal.aborted) throw Object.assign(new Error("区块浏览器逾时没有回应"), { timeout: true });
+      throw e instanceof SyntaxError ? new Error("区块浏览器回应的格式不对") : e instanceof TypeError ? new Error("连不上区块浏览器") : e;
+    } finally { clearTimeout(timer); stop?.removeEventListener("abort", end); }
+  }
+
   // Whether a failed call looks like the contract's own refusal (the EVM reverted) and not like a node,
   // network or wallet problem. A guess from the nested errors wallets and ethers build, so it only decides
   // whether to ask again, what to say and which reason to show; never whether a game stays listed.
@@ -1540,7 +1558,7 @@
     loadBytecode, implNameOf, verifyFactory, findImpl, findExtension, implCreationData, isBundled, implKey, detectGame, tokenInfo, fmt, parseAmount,
     gameById, cmpSemver, describeImpl, releasesOf, latestRelease, releasesBetween, routerChecksUpgrades,
     connectWallet, hashWindow, sendAndWait, deployedAddress, rangeHtml,
-    gameFinder, finderPanel, pickVerified, upgradeHold, explorerApi, FIND_REASONS: REASONS,
+    gameFinder, finderPanel, pickVerified, upgradeHold, explorerApi, readExplorer, FIND_REASONS: REASONS,
     siteBase, readSite, gameUiChannel, hookPlatform, triggerHook, minGameUiBetween,
     get scriptSrc() { return SCRIPT_SRC; },
   };
