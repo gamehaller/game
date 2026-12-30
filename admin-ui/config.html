@@ -98,6 +98,7 @@
 
     <section class="card">
       <h2><span class="step">4</span>产生设定</h2>
+      <div id="outWait" class="banner info hidden">正在核对钱包节点的创世区块，确认公开 RPC 和钱包是同一条链后才会产生设定。一直没有结果的话，请换一个节点，或重新整理页面。</div>
       <div id="outErr" class="banner err hidden"></div>
       <div id="outBox" class="hidden">
         <h3 class="sub">一键部署的游戏页（Vercel、Cloudflare）</h3>
@@ -135,7 +136,8 @@ const HTTP_URL = /^https?:\/\/\S+$/i;
 // cands: game key -> Map(router lowercase -> { router, owner, ts, from: Set, status, reason }); pick: key -> router or "".
 // autoEmpty: keys left "" because nothing verified was there (not the operator's 不放这款).
 // base: the config the page started from (its extra fields carry over); tokenOff: tokens unticked.
-const st = { rpcChk: new Map(), w: null, cands: new Map(), pick: {}, base: null, baseFrom: "", tokenOff: new Set(), tokens: [], checks: new Map(), autoEmpty: new Set() };
+const st = { rpcChk: new Map(), w: null, cands: new Map(), pick: {}, base: null, baseFrom: "", tokenOff: new Set(), tokens: [], checks: new Map(), autoEmpty: new Set(),
+  genesis: undefined }; // block 0 of the wallet's chain; undefined: still to come, null: could not be read
 const FROM_TEXT = { base: "目前设定", deploy: "这个浏览器部署的", chain: "链上查到", manual: "手动加入" };
 
 function toast(msg, isErr = false) {
@@ -185,9 +187,12 @@ async function start() {
   $("netPill").textContent = chain ? chain.name : "chain " + st.w.chainId; $("netPill").classList.remove("hidden");
   $("needWallet").classList.add("hidden"); $("main").classList.remove("hidden");
   // Block 0 of the wallet's chain (read-only: of the RPC typed above): the public RPC must have the same.
-  st.genesis = await G.genesisOf(st.w.provider);
+  // Not waited for here (a node may never answer); until it comes output() makes no config.
+  const genesis = G.genesisOf(st.w.provider);
+  genesis.then((h) => { st.genesis = h; output(); });
+  output();
   G.rpcPicks($("rpcPicks"), st.w.chainId, $("rpcInput"));
-  st.rpcRun = G.watchRpc($("rpcInput"), st.w.chainId, $("rpcCheck"), st.genesis);
+  st.rpcRun = G.watchRpc($("rpcInput"), st.w.chainId, $("rpcCheck"), genesis);
 
   // Start from this site's config.json (when the game webserver serves these pages), else the
   // last config this browser produced for the chain.
@@ -383,6 +388,11 @@ async function refresh() {
 }
 
 function output() {
+  // Block 0 still to come: the RPC may be another chain's, so there is nothing to take from here yet.
+  const waiting = st.genesis === undefined;
+  $("outWait").classList.toggle("hidden", !waiting);
+  for (const b of $("outBox").querySelectorAll("button")) b.disabled = waiting;
+  if (waiting) for (const id of ["configOut", "gameConfigOut", "envOut"]) $(id).value = "";
   if (!st.ready) { $("outErr").classList.add("hidden"); $("outBox").classList.add("hidden"); return; }
   const chosen = GAMES.filter((g) => st.pick[g.key]);
   const rpc = $("rpcInput").value.trim();
@@ -407,8 +417,8 @@ function output() {
   }
   $("outErr").innerHTML = errs.map(esc).join("<br>");
   $("outErr").classList.toggle("hidden", !errs.length);
-  $("outBox").classList.toggle("hidden", !!errs.length);
-  if (errs.length) return;
+  $("outBox").classList.toggle("hidden", !!errs.length || waiting);
+  if (errs.length || waiting) return;
   const chain = G.CHAINS[st.w.chainId], b = st.base || {};
   const routersV2 = Object.fromEntries(chosen.map((g) => [g.key, st.pick[g.key]]));
   // Display fields: the inputs (filled from the starting config), else the page's chain list.

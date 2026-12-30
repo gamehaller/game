@@ -83,6 +83,11 @@
     }
     return genesisCache.get(provider);
   }
+  // The same, or null when it has not come within ms: a node may never answer.
+  function genesisWithin(provider, ms) {
+    let timer;
+    return Promise.race([genesisOf(provider), new Promise((r) => { timer = setTimeout(() => r(null), ms); })]).finally(() => clearTimeout(timer));
+  }
   // A problem with rpc for chainId, as one sentence (null when it serves that chain). genesis: the
   // wallet's block 0 hash; when given, the RPC must have the same one (another chain may use the
   // same id). Without it only the chain id is compared.
@@ -1168,10 +1173,12 @@
 
   // w: connectWallet's result (or { provider, account, chainId } for reading only).
   // explorer: () => the explorer address in the page's own field, if it has one.
-  // state: { loading, done, games, factories, problems, api, empty }
+  // state: { loading, done, games, factories, problems, api, empty, explorer }
   //   games: [{ router, key, status: "pending" | "verified" | "unconfirmed", reason, version, factory, tx, block, ts, own }]
   //          own: this wallet deployed it from this browser (ownRecord)
   //   factories: [{ address, current }] known GameFactory builds; problems: why the list may be incomplete.
+  //   explorer: { url, chainlist } the address in use (as given; api has it cleaned up), null without
+  //     one and on a chain of CHAINS; chainlist: it came from Chainlist and not from the operator. For showing only.
   function gameFinder(w, { explorer = () => "" } = {}) {
     const id = w.chainId, me = ethers.getAddress(w.account), foundKey = `gameops_found:${id}:${me.toLowerCase()}`;
     const subs = [];
@@ -1179,7 +1186,18 @@
     const displayKey = `gameops_display:${id}`, wrong = new Set(); // addresses found to be another chain's, or unusable
     let lastGood = lsGet(displayKey, {})?.explorerUrl; // what a wrong one typed over it gives way to
     const explorerUrlOf = (u) => explorerApi(id, u)?.url || String(u).trim();
-    const f = { state: { loading: false, done: false, games: [], factories: [], problems: [], api: null, empty: false }, w, refresh, add, onChange(fn) { subs.push(fn); }, setExplorer,
+    // Whether an address is the one of a Chainlist entry: fillChainFields puts that into the page's own
+    // field too, and config.html keeps it with the config, so the field alone does not tell. This page's
+    // entry (metas) was checked against the wallet's chain; the one kept in this browser may be of
+    // another chain with this id.
+    const isOf = (m, u) => !!u && !!m?.explorer && explorerUrlOf(m.explorer) === explorerUrlOf(u);
+    const keptEntry = () => lsGet(`gameops_chainmeta:${id}`, null);
+    // To say that it came from Chainlist, block 0 has to agree; without an answer in 3 seconds it is not said.
+    async function fromChainlist(u) {
+      const m = keptEntry();
+      return isOf(metas.get(id), u) || (isOf(m, u) && !!m.genesis && m.genesis === (await genesisWithin(w.provider, 3000)));
+    }
+    const f = { state: { loading: false, done: false, games: [], factories: [], problems: [], api: null, empty: false, explorer: null }, w, refresh, add, onChange(fn) { subs.push(fn); }, setExplorer,
       wrongExplorer: (u) => wrong.has(explorerUrlOf(u)) };
     // First paint: this browser's records of this wallet, not confirmed yet.
     f.state.games = validRecords(id).filter((r) => same(r.owner, me)).map((r) => ({ router: ethers.getAddress(r.router), key: r.key || null, status: "pending", reason: null,
@@ -1211,16 +1229,20 @@
     }
 
     async function run(force) {
-      if (!(await sameWallet())) return { problems: ["钱包或链已经切换，请重新整理页面"] };
+      const gone = { explorer: null, empty: false }; // what was said about the last chain's explorer
+      if (!(await sameWallet())) return { ...gone, problems: ["钱包或链已经切换，请重新整理页面"] };
       const rd = reader(w.provider), problems = new Set(), events = new Map(); // router -> its GameDeployed logs
       const records = new Map(validRecords(id).map((r) => [r.router.toLowerCase(), r]));
       const before = new Map(f.state.games.map((g) => [g.router.toLowerCase(), g])); // shown now: kept when it cannot be read
 
       // ---- leads: the explorer (one request), or its last answer ----
-      let typed = chosen || explorer() || lsGet(displayKey, {})?.explorerUrl;
-      if (!CHAINS[id] && !typed) typed = (await chainMeta(id, { genesis: await genesisOf(w.provider) }).catch(() => null))?.explorer;
+      // What the operator typed or saved comes before Chainlist's, wherever that one stands.
+      const kept = lsGet(displayKey, {})?.explorerUrl, field = explorer();
+      let typed = chosen || (kept && (isOf(metas.get(id), field) || isOf(keptEntry(), field)) ? kept : field) || kept;
+      if (!CHAINS[id] && !typed) typed = (await chainMeta(id, { genesis: await genesisWithin(w.provider, 15000) }).catch(() => null))?.explorer;
       let api = explorerApi(id, typed), unusable = false;
       if (api?.bad) { problems.add("区块浏览器网址要是 https 网址"); api = null; unusable = !isLink(typed); }
+      const listed = api && !api.builtin && !chosen && !kept ? fromChainlist(typed) : false; // meanwhile the lookup goes on
       const saved = lsGet(foundKey, null), age = Date.now() - (saved?.at ?? 0);
       const savedTxs = (Array.isArray(saved?.txs) ? saved.txs : []).filter(isHash).slice(0, MAX_LEADS);
       let txs = savedTxs, asked = null, empty = false, full = !!(api && saved?.full), verdict = null; // verdict on api's address: "ok" | "wrong" | "other" (not an explorer's answer) | "later" (try again)
@@ -1344,9 +1366,11 @@
         return item;
       }))).filter(Boolean).sort((a, b) => (b.ts ?? -1) - (a.ts ?? -1));
 
+      const inUse = api && !api.builtin ? { url: String(typed).trim(), chainlist: await listed } : null;
+
       // ---- write back, only for the wallet and chain this run was for ----
       const factories = addrs.filter((a) => builds.get(a.toLowerCase())?.known).map((a) => ({ address: a, current: builds.get(a.toLowerCase()).current }));
-      if (!(await sameWallet())) return { problems: ["查询途中切换了钱包或链，这次的结果没有采用，请重新整理页面"] };
+      if (!(await sameWallet())) return { ...gone, problems: ["查询途中切换了钱包或链，这次的结果没有采用，请重新整理页面"] };
       const verified = games.filter((g) => g.status === "verified");
       saveRecords(verified);
       const used = [...new Set([...manual, ...verified.map((g) => g.factory)])].filter((a) => builds.get(a.toLowerCase())?.known || manual.includes(a));
@@ -1357,7 +1381,7 @@
       }
       if (!CHAINS[id] && typed) judgeExplorer(typed, unusable ? "wrong" : verdict || "other");
       if (asked && !wrongChain) lsSet(foundKey, { at: Date.now(), api: api.url, txs, full, empty, answered });
-      return { games, factories, problems: [...problems], api, empty };
+      return { games, factories, problems: [...problems], api, empty, explorer: inUse };
     }
 
     // Adds or completes records in this chain's shared list; never removes one (other wallets use it too).
@@ -1428,7 +1452,7 @@
       <div data-f="notes"></div>
       <div data-f="list"></div>
       <div data-f="add">
-        ${listed ? "" : `<div class="row" style="margin-top:8px"><input type="text" class="mono grow" data-f="explorer" placeholder="这条链的区块浏览器网址 https://…（Blockscout）" /><button type="button" class="ghost" data-f="explorerBtn">用这个浏览器查询</button></div>`}
+        ${listed ? "" : `<div class="row" style="margin-top:8px"><input type="text" class="mono grow" data-f="explorer" placeholder="这条链的区块浏览器网址 https://…（Blockscout）" /><button type="button" class="ghost" data-f="explorerBtn">用这个浏览器查询</button></div><div class="hint finderFrom" data-f="explorerNote"></div>`}
         <div class="row" style="margin-top:8px"><input type="text" class="mono grow" data-f="address" placeholder="输入 GameFactory 或游戏 Router 地址 0x…" /><button type="button" class="ghost" data-f="addBtn">加入清单</button></div>
       </div>
       <details class="finderMore" style="margin-top:10px"><summary class="hint">进阶：GameFactory</summary><div data-f="factories"></div></details>`;
@@ -1439,11 +1463,26 @@
       try { onAdded(await f.add(q("address").value)); q("address").value = ""; } catch (e) { onError(errMsg(e)); }
       q("addBtn").disabled = false;
     };
-    if (!listed) q("explorerBtn").onclick = () => {
-      const v = q("explorer").value.trim();
-      if (!v || explorerApi(f.w.chainId, v)?.bad) return onError("区块浏览器网址要是 https 网址");
-      f.setExplorer(v);
+    // The explorer field shows the address in use while the operator has nothing in it and is not in it.
+    // Showing only: no event, no lookup, nothing saved. filled: what stands there from here, null once edited.
+    let filled = null;
+    const prefill = (s) => {
+      const box = q("explorer");
+      if (!box || document.activeElement === box || (box.value.trim() && box.value !== filled)) return;
+      filled = s.explorer?.url || null;
+      box.value = filled || "";
+      q("explorerNote").textContent = filled && s.explorer.chainlist ? "已从 Chainlist 带入" : "";
     };
+    if (!listed) {
+      q("explorer").oninput = () => { filled = null; q("explorerNote").textContent = ""; };
+      q("explorer").onblur = () => prefill(f.state);
+      q("explorerBtn").onclick = () => {
+        if (filled) return f.refresh({ force: true }); // not the operator's own address: nothing to keep
+        const v = q("explorer").value.trim();
+        if (!v || explorerApi(f.w.chainId, v)?.bad) return onError("区块浏览器网址要是 https 网址");
+        f.setExplorer(v);
+      };
+    }
     const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString() : "时间不明");
     const card = (g) => `<div class="found${g.status === "unconfirmed" ? " unsure" : ""}" data-found="${esc(g.router)}" data-status="${g.status}">
         <b>${esc(gameByKey(g.key)?.name || "未知游戏")}</b>${g.version ? ` <span class="hint">v${esc(g.version)}</span>` : ""}
@@ -1460,7 +1499,7 @@
         : incomplete || !s.api ? "目前没有可以列出的游戏" : s.api.builtin ? "没有查到这个钱包经 GameFactory 部署的游戏。刚部署的话，区块浏览器可能要几分钟才会收录。" : "";
       const notes = [];
       if (s.done && incomplete) notes.push(`<div class="banner warn" data-note="problem"><b>清单可能不完整</b>：${s.problems.map(esc).join("；")}。原有的清单都保留着，可以按「重新查询」再试。</div>`);
-      if (s.done && s.api && !s.api.builtin && s.empty) notes.push(`<div class="banner warn" data-note="empty">这个浏览器没有查到，清单可能不完整。可以在下面输入 GameFactory 或游戏 Router 地址。</div>`);
+      if (s.done && s.api && !s.api.builtin && s.empty) notes.push(`<div class="banner warn" data-note="empty">${esc(new URL(s.api.url).host)} 没有查到这个钱包部署的游戏，清单可能不完整。可以在下面输入 GameFactory 或游戏 Router 地址。</div>`);
       if (s.done && !s.api) notes.push(`<div class="banner info" data-note="noapi">${listed ? "这条链没有可以直接查询的区块浏览器，无法自动查出全部游戏。" : "没有这条链的区块浏览器网址，无法自动查出全部游戏。填了网址就能查询。"}这里只列出这个浏览器的纪录，以及从已知的 GameFactory 推算出来的游戏；少了的话，请在下面输入 GameFactory 或游戏 Router 地址。</div>`);
       q("notes").innerHTML = notes.join("");
       if (list) {
@@ -1468,6 +1507,7 @@
         const a = by(false), b = by(true);
         q("list").innerHTML = (a ? `<div class="founds">${a}</div>` : "") + (b ? `<h3 class="sub">来源未确认</h3><p class="hint" style="margin:0 0 8px">这些合约目前的 owner 是这个钱包，可以管理，但不会自动放进游戏页设定。注入资金前请先确认来源。</p><div class="founds">${b}</div>` : "");
       }
+      prefill(s);
       q("add").classList.toggle("hidden", !s.done || !(incomplete || !s.api || !s.api.builtin || !s.games.length));
       q("factories").innerHTML = s.factories.length ? s.factories.map((x) => `<div class="hint"><span class="mono">${esc(x.address)}</span> ${x.current ? "✓ 可以用来部署" : "✓ 旧版，只用来查询"}</div>`).join("") : `<div class="hint">还没有找到这条链上的 GameFactory。</div>`;
     };

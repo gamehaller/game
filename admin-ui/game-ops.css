@@ -358,6 +358,7 @@ button.xbtn:hover:not(:disabled) { background: transparent; color: var(--err); }
 
 /* ---------- 找回游戏 (game-ops.js finderPanel) ---------- */
 .row.finder { align-items: center; }
+.finderFrom { min-height: 1.6em; } /* keeps its line, so a button does not move from under a click when the note comes */
 .founds { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin: 10px 0; }
 .found { padding: 10px 12px; border: 2px solid var(--line); border-radius: 12px; background: var(--field); font-size: 14px; min-width: 0; }
 .found.unsure { border-color: rgba(255,194,26,.5); }
