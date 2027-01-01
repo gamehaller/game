@@ -17,7 +17,7 @@ contract LuckyNumberV2Impl is LuckyNumberV2Common, IGameVersion, PlayerAccessV2,
     // admin-ui/tools/releases.json; tools/build-bytecode.sh refuses a mismatch.
     uint16 internal constant VERSION_MAJOR = 1;
     uint16 internal constant VERSION_MINOR = 4;
-    uint16 internal constant VERSION_PATCH = 0;
+    uint16 internal constant VERSION_PATCH = 1;
 
     constructor(address extension_) GameExtensionHost(extension_, GameIds.LUCKY_NUMBER) {}
 

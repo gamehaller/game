@@ -270,15 +270,21 @@ contract LuckyNumberV2Ext is LuckyNumberV2Common, TokenListV2, HouseRakeV2, IGam
     }
 
     // Applies to bets placed afterwards; existing bets keep the payout they were placed with.
+    // Bounded by fair odds, so no pick can be set to lose the house money on average. A value set
+    // above that before v1.4.1 stays after an upgrade until it is set again.
     function setMultiplierBps(Pick pick, uint32 multiplierBps_) external onlyOwner {
         if (pick == Pick.None) revert InvalidPick();
-        if (multiplierBps_ <= BPS || multiplierBps_ > MAX_MULTIPLIER_BPS) revert InvalidMultiplier();
+        if (multiplierBps_ <= BPS || multiplierBps_ > _fairBps(pick)) revert InvalidMultiplier();
         LuckyNumberStorageV2Lib.get().multiplierBps[uint8(pick)] = multiplierBps_;
         emit MultiplierUpdated(pick, multiplierBps_);
     }
 
     function multiplierBps(Pick pick) external view returns (uint32) {
         return LuckyNumberStorageV2Lib.get().multiplierBps[uint8(pick)];
+    }
+
+    function fairMultiplierBps(Pick pick) external pure returns (uint32) {
+        return uint32(_fairBps(pick));
     }
 
     function getMultipliers() external view returns (uint32[PICK_COUNT] memory) {

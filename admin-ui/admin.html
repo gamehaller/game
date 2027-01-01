@@ -81,6 +81,9 @@
       </section>
 
       <div id="panel" class="hidden">
+        <div id="trustBar"></div>
+        <div id="fundBar"></div>
+        <div id="oddsWarn"></div>
         <section class="card gamehead" id="gameHead"></section>
         <section class="card" data-pane="overview"><div id="overview"></div></section>
         <section class="card hidden" data-pane="tokens">
@@ -109,7 +112,9 @@ const G = window.GameOps;
 const { ethers } = window;
 const { NATIVE, esc, short } = G;
 const $ = (id) => document.getElementById(id);
-const st = { w: null, router: null, game: null, info: null, busy: false, tokens: [] };
+// view: counts the games opened (openRouter); reads: the refresh() runs. A reading that ends under another
+// number than it began with is about something no longer shown: it is dropped.
+const st = { w: null, router: null, game: null, info: null, busy: false, tokens: [], view: 0, reads: 0 };
 const SESSION_HOURS = 8;
 const MAGIC_1271 = "0x1626ba7e";
 
@@ -136,7 +141,7 @@ async function connect() {
   st.finder = G.gameFinder(st.w);
   G.finderPanel($("finder"), st.finder, { onError: (m) => toast(m, true), onAdded: () => toast("已加入") });
   renderMine(); renderSide();
-  st.finder.onChange(() => renderMine());
+  st.finder.onChange(() => { renderMine(); originChanged(); });
   st.finder.refresh();
   loadSiteRouters();
   const view = new URLSearchParams(location.search).get("view");
@@ -144,8 +149,57 @@ async function connect() {
   if (view === "upall") return showUpAll();
   const qp = new URLSearchParams(location.search).get("router");
   const last = G.lsGet(`gameops_last:${st.w.chainId}`, null);
-  const pick = qp && ethers.isAddress(qp) ? qp : last;
+  const pick = qp && ethers.isAddress(qp) ? qp : confirmedMine(last) ? last : null;
   if (pick) { $("routerInput").value = pick; openRouter(pick); }
+  else st.last = last; // opened once the lookup has verified it (originChanged)
+}
+
+// ===================== is this really the operator's game =====================
+// Anybody can put a contract in front of this page: by a link, or by an event that names this wallet as
+// owner. It may answer every read exactly like a real game and keep what is paid in. Only two things
+// count: the lookup verified it (G.gameFinder: deployed by this wallet through a known GameFactory, known
+// code now), or the operator said once that it is theirs, for this chain and this address. Never what the
+// contract says about itself (implName, version). Not looked up yet is not verified.
+const confirmedKey = () => `gameops_confirmed:${st.w.chainId}`;
+const confirmedMine = (a) => { const l = G.lsGet(confirmedKey(), []); return !!a && Array.isArray(l) && l.some((x) => String(x).toLowerCase() === String(a).toLowerCase()); };
+const found = (a) => st.finder.state.games.find((g) => g.router.toLowerCase() === String(a).toLowerCase());
+const isVerified = (a) => found(a)?.status === "verified";
+const originKnown = (a) => isVerified(a) || confirmedMine(a);
+function originWhy(a) {
+  const g = found(a);
+  if (st.finder.state.loading || !st.finder.state.done || g?.status === "pending") return "来源还在查询中";
+  return G.FIND_REASONS[g?.reason] || "这个钱包的部署纪录里没有它";
+}
+const mineNow = () => st.router && st.owner?.toLowerCase() === st.w.account.toLowerCase();
+function rememberLast() { if (mineNow() && originKnown(st.router)) G.lsSet(`gameops_last:${st.w.chainId}`, st.router); }
+function renderTrust() {
+  const a = st.router;
+  $("trustBar").innerHTML = !a || originKnown(a) ? ""
+    : `<div class="banner err"><b>还没有确认这是你的游戏</b>：${esc(originWhy(a))}。<div class="mono">${esc(a)}</div>
+      别人也可以做出画面和数字都一样的合约。请拿你自己保存的部署纪录核对上面的完整地址，确认之前不要注资。
+      <div class="row" style="margin-top:8px"><button class="ghost" id="trustBtn">这是我的游戏</button></div></div>`;
+  $("trustBtn")?.addEventListener("click", () => confirmMine(a));
+}
+function originChanged() {
+  if (!st.w) return;
+  const last = st.last;
+  if (last && !st.router && isVerified(last) && !$("pickCard").classList.contains("hidden")) { $("routerInput").value = last; openRouter(last); }
+  if (st.router) { rememberLast(); renderTrust(); }
+}
+// Asked once per chain and address, then remembered.
+function confirmMine(a) {
+  if (!confirm(`确认这是你的游戏？\n\nchain ${st.w.chainId}\n${a}\n\n原因：${originWhy(a)}。\n请拿你自己保存的部署纪录核对完整地址，不要只看画面上的数字。如果是别人的合约，注入的资金拿不回来。`)) return false;
+  const l = G.lsGet(confirmedKey(), []);
+  G.lsSet(confirmedKey(), [...new Set([...(Array.isArray(l) ? l : []), ethers.getAddress(a)])]);
+  rememberLast(); renderTrust();
+  return true;
+}
+// Before any money or allowance goes to a router. Waits for a lookup under way: it may verify the game.
+async function mayFund(a) {
+  if (originKnown(a)) return true;
+  if (st.finder.state.loading || !st.finder.state.done) { toast("正在确认这个游戏的来源，请稍候…"); await st.finder.refresh(); }
+  if (st.router !== a) { toast("已经打开另一个游戏，没有注资。", true); return false; } // never ask about a game that is not on the screen
+  return originKnown(a) || confirmMine(a);
 }
 
 // Known factories, for the impls and creation times their events name.
@@ -184,13 +238,13 @@ function renderMine() {
   for (const [k, a] of siteRouters || []) all.set(a.toLowerCase(), { key: k, router: a, site: true });
   for (const r of st.finder.state.games) {
     const k = r.router.toLowerCase(), prev = all.get(k);
-    all.set(k, { key: r.key || prev?.key, router: r.router, at: r.ts ? r.ts * 1000 : 0, site: !!prev?.site, unsure: r.status === "unconfirmed" ? r.reason : null });
+    all.set(k, { key: r.key || prev?.key, router: r.router, at: r.ts ? r.ts * 1000 : 0, site: !!prev?.site, unsure: r.status === "unconfirmed" ? r.reason : null, pending: r.status === "pending" });
   }
   const list = byCreated([...all.values()], (r) => r.router, (r) => r.at || 0);
   const cur = st.router?.toLowerCase();
   const card = (r) => `<button type="button" class="game gcard${r.router.toLowerCase() === cur ? " on" : ""}" data-open="${esc(r.router)}" title="${esc(r.router)}">
         ${tileHtml(r.key)}<span class="gbody"><b>${esc(gameName(r.key))}</b><small class="mono">${esc(short(r.router))}</small>
-        ${createdCell(r.router)}${r.unsure ? `<span class="hint warn" title="${esc(G.FIND_REASONS[r.unsure])}">来源未确认</span>` : ""}</span></button>`;
+        ${createdCell(r.router)}${r.unsure ? `<span class="hint warn" title="${esc(G.FIND_REASONS[r.unsure])}">来源未确认</span>` : r.pending ? `<span class="hint">来源确认中…</span>` : ""}</span></button>`;
   // This site's routers first; the rest grouped by deployment: routers created within 30 minutes
   // of each other (one deploy-page run) form one batch, newest batch first.
   const groups = [];
@@ -259,26 +313,32 @@ $("mine").onclick = async (e) => {
   const o = e.target.closest("[data-open]");
   if (o) { $("routerInput").value = o.dataset.open; await openRouter(o.dataset.open); return window.scrollTo({ top: 0, behavior: "smooth" }); }
 };
+$("routerInput").oninput = () => { st.last = null; };
 $("openBtn").onclick = () => openRouter($("routerInput").value.trim());
 
 async function openRouter(addr) {
+  const view = ++st.view, live = () => st.view === view; // whatever is still being read is about the game before
+  st.last = null;
   $("panel").classList.add("hidden"); $("gateCard").classList.add("hidden"); hideSiteViews();
   $("tabs").classList.add("hidden");
   if (!ethers.isAddress(addr)) return toast("Router 地址格式不正确。", true);
   const p = st.w.provider;
   try {
-    if ((await p.getCode(addr)) === "0x") return toast(`chain ${st.w.chainId} 上这个地址没有合约。`, true);
+    const none = (await p.getCode(addr)) === "0x"; if (!live()) return;
+    if (none) return toast(`chain ${st.w.chainId} 上这个地址没有合约。`, true);
     const r = new ethers.Contract(addr, G.ROUTER_ABI, p);
     const owner = await r.owner();
     const det = await G.detectGame(p, addr);
+    if (!live()) return;
     stopData(); // a reading of the statistics of the game before stops
     if (st.router !== ethers.getAddress(addr)) for (const k in st.dataCache) if (st.dataCache[k].redone) delete st.dataCache[k]; // 从链上重算 holds until another game is chosen
     st.router = ethers.getAddress(addr);
     st.owner = owner;
     st.det = det;
     st.game = det.game;
-    G.lsSet(`gameops_last:${st.w.chainId}`, st.router);
-  } catch (e) { return toast("读取 router 失败：" + G.errMsg(e), true); }
+    forgetGame();
+    rememberLast();
+  } catch (e) { return live() ? toast("读取 router 失败：" + G.errMsg(e), true) : undefined; }
   renderMine(); renderSide();
   $("pickCard").classList.add("hidden"); $("gateCard").classList.remove("hidden"); setNav("gate");
   if (st.owner.toLowerCase() !== st.w.account.toLowerCase()) {
@@ -286,8 +346,17 @@ async function openRouter(addr) {
       <p class="hint">owner 是 <span class="mono">${esc(st.owner)}</span>。请在钱包切换到 owner 账号。</p>`;
     return;
   }
-  if (await sessionValid()) return enterPanel();
+  const signedIn = await sessionValid();
+  if (!live()) return;
+  if (signedIn) return enterPanel();
   renderGate();
+}
+// Nothing of the game before stays, neither its values nor what the page shows of them.
+function forgetGame() {
+  Object.assign(st, { info: null, tokens: [], logTokens: null, chainTokens: null, oddsRows: null, fo: null, pendingImpl: null, accessLists: null });
+  for (const id of ["overview", "params", "odds", "accessPane", "versionPane", "ownerPane"]) $(id).innerHTML = `<p class="hint">读取中…</p>`;
+  $("tokenList").innerHTML = $("tokenHint").innerHTML = $("oddsWarn").innerHTML = "";
+  clearTimeout(foTimer); foSeq++; // the odds typed in for the game before are not worked out any more
 }
 
 // ===================== sign-in gate (EIP-4361) =====================
@@ -339,6 +408,7 @@ function renderGate() {
 }
 
 async function signIn() {
+  const view = st.view;
   const addr = ethers.getAddress(st.w.account);
   const nonce = ethers.hexlify(ethers.randomBytes(12)).slice(2);
   const now = new Date();
@@ -348,7 +418,7 @@ async function signIn() {
     const signature = await st.w.signer.signMessage(message);
     if (!(await signatureValid(addr, message, signature))) return toast("签名验证失败。", true);
     sessionSet({ address: addr, chainId: st.w.chainId, nonce, issuedAt, expiresAt, message, signature });
-    enterPanel();
+    if (st.view === view) enterPanel();
   } catch (e) { toast(G.errMsg(e), true); }
 }
 
@@ -367,7 +437,7 @@ function enterPanel() {
     return;
   }
   $("panel").classList.remove("hidden"); $("tabs").classList.remove("hidden");
-  renderHead();
+  renderHead(); renderTrust(); renderFund(); watchFund(st.router);
   $("oddsTabBtn").classList.toggle("hidden", st.game.type !== "draw" && st.game.type !== "fruit" && st.game.type !== "zjh");
   $("oddsTabLbl").textContent = st.game.type === "fruit" ? "概率" : "赔率";
   showTab("overview");
@@ -422,31 +492,49 @@ function gameContract(runner = st.w.provider) {
 const routerContract = (runner = st.w.provider) => new ethers.Contract(st.router, G.ROUTER_ABI, runner);
 
 // Every owner action: one wallet confirmation, wait, re-read everything.
-async function act(label, fn) {
+// Answers that come late: true while view and pane are still those of this call, that is, no other game was
+// opened and the pane was not drawn anew. Not st.reads: a newer reading may fail before it gets to this pane.
+const drawn = {};
+function newest(pane) { const view = st.view, n = drawn[pane] = (drawn[pane] || 0) + 1; return () => st.view === view && drawn[pane] === n; }
+// Holds an action from the press on when it asks or reads something before act() takes over, so that a second
+// press cannot get past act() after the first one is done. Only this action: 暂停 must not wait for a lookup.
+const pressed = new Set();
+async function once(key, fn) {
+  if (pressed.has(key)) return toast("上一个操作还在处理中，请稍候。", true);
+  pressed.add(key);
+  try { return await fn(); } finally { pressed.delete(key); }
+}
+// fn runs right away or not at all; work of several steps takes the contract before the first one, so that
+// all of them go to the same game whatever is opened meanwhile.
+const act = (label, fn) => actBy(label, (onSent) => G.sendAndWait(st.w, fn, onSent));
+// run(onSent) sends and waits; onSent once the wallet has given the hash.
+async function actBy(label, run) {
   if (st.busy) { toast("上一个操作还在处理中，请稍候。", true); return false; }
   st.busy = true;
   document.body.style.cursor = "progress";
   try {
     toast(label + "：请在钱包确认…");
-    await G.sendAndWait(st.w.provider, fn, () => toast(label + "：已送出，等待确认…"));
+    await run(() => toast(label + "：已送出，等待确认…"));
     toast(label + "：完成");
     await refresh();
     return true;
-  } catch (e) { toast(label + "失败：" + G.errMsg(e), true); return false; }
+  } catch (e) { toast(label + (e?.unsure ? "结果不确定：" : "失败：") + G.errMsg(e), true); return false; }
   finally { st.busy = false; document.body.style.cursor = ""; }
 }
 
 async function refresh() {
-  const g = gameContract();
-  const type = st.game.type;
+  if (!st.game) return;
+  const view = st.view, run = ++st.reads, live = () => st.view === view && st.reads === run;
+  const g = gameContract(), router = routerContract(), at = st.router, game = st.game;
+  const type = game.type;
   try {
     const [owner, impl, paused, rounds] = await Promise.all([
-      routerContract().owner(), routerContract().implementation(), g.isPaused(), type === "fruit" ? g.spinCount() : g.roundCount()]);
+      router.owner(), router.implementation(), g.isPaused(), type === "fruit" ? g.spinCount() : g.roundCount()]);
     const info = { owner, impl, paused, rounds };
     if (type === "battle") {
       [info.reveal, info.joinWindow, info.maxActive, info.active] = await Promise.all([g.revealWindow(), g.maxJoinWindow(), g.maxPlayerActiveRounds(), g.getActiveRounds()]);
     } else if (type === "draw") {
-      [info.reveal, info.duration, info.cutoff, info.open, info.expired, info.bets] = await Promise.all([st.game.revealWindow === false ? null : g.revealWindow(), g.roundDuration(), g.betCutoff(), g.getOpenRounds(), g.getExpiredRounds(), g.betCount()]);
+      [info.reveal, info.duration, info.cutoff, info.open, info.expired, info.bets] = await Promise.all([game.revealWindow === false ? null : g.revealWindow(), g.roundDuration(), g.betCutoff(), g.getOpenRounds(), g.getExpiredRounds(), g.betCount()]);
     } else if (type === "fruit") {
       info.settleable = await g.settleCursor().then((c) => g.getSettleableSpins(c, 200));
     } else if (type === "zjh" || type === "niuniu") {
@@ -458,14 +546,22 @@ async function refresh() {
     info.access = await g.accessMode().then(([deny, allow]) => ({ deny, allow }), () => null);
     info.implName = (await G.implNameOf(st.w.provider, impl)).name;
     [info.installed, info.routerChecks, info.latest] = await Promise.all([
-      G.describeImpl(st.w.provider, impl), G.routerChecksUpgrades(st.w.provider, st.router), G.latestRelease(st.game)]);
-    st.info = info;
-    if (owner.toLowerCase() !== st.w.account.toLowerCase()) { toast("owner 已变更，这个账号不再能管理此游戏。", true); return openRouter(st.router); }
-    await loadTokens();
+      G.describeImpl(st.w.provider, impl), G.routerChecksUpgrades(st.w.provider, at), G.latestRelease(game)]);
+    if (!live()) return;
+    if (owner.toLowerCase() !== st.w.account.toLowerCase()) { toast("owner 已变更，这个账号不再能管理此游戏。", true); return openRouter(at); }
+    const tokens = await loadTokens();
+    if (!live()) return;
+    st.info = info; Object.assign(st, tokens); // together: what is shown and what is acted on are of one reading
     renderHead(); renderOverview(); renderTokens(); renderParams(); renderOwner(); renderVersion(); renderAccess();
     if (type === "draw" || type === "zjh") renderOdds();
     if (type === "fruit") renderFruitOdds();
-  } catch (e) { toast("读取游戏状态失败：" + G.errMsg(e), true); }
+  } catch (e) {
+    if (!live()) return;
+    toast("读取游戏状态失败：" + G.errMsg(e), true);
+    if (st.info) return; // what is shown is of this game, only older
+    $("overview").innerHTML = `<div class="banner err">读取游戏状态失败：${esc(G.errMsg(e))}</div><button class="ghost" id="rereadBtn">重新读取</button>`;
+    $("rereadBtn").onclick = () => refresh();
+  }
 }
 
 // ---------- header ----------
@@ -501,8 +597,8 @@ $("overview").addEventListener("click", (e) => {
   const w = e.target.closest("[data-wdgo], [data-fund]"); if (!w) return;
   showTab("tokens");
   const box = $("tokenList").querySelector(`.tok[data-i="${w.dataset.wdgo ?? w.dataset.fund}"]`); if (!box) return;
-  if (w.dataset.wdgo != null) box.querySelector('[data-a="max"]').click();
-  const input = box.querySelector(w.dataset.wdgo != null ? '[data-in="wd"]' : '[data-in="fund"]');
+  if (w.dataset.wdgo != null) box.querySelector('[data-a="max"]')?.click();
+  const input = box.querySelector(w.dataset.wdgo != null ? '[data-in="wd"]' : '[data-in="fund"]') || box.querySelector('[data-a="withdraw"]');
   input.scrollIntoView({ behavior: "smooth", block: "center" }); input.focus();
 });
 function renderOverview() {
@@ -526,7 +622,7 @@ function renderOverview() {
   <h3 class="sub">庄家资金</h3>
   <div class="funds">${st.tokens.filter((t) => t.allowed || t.avail > 0n).map((t, n) => `<div class="fund">
       <span class="k">${esc(t.info.symbol)}${t.allowed ? "" : "（未开放）"}</span><b>${esc(G.fmt(t.avail, t.info))}</b>
-      <span class="row" style="gap:6px"><button class="ghost" data-fund="${st.tokens.indexOf(t)}">注资</button><button class="danger" data-wdgo="${st.tokens.indexOf(t)}" ${t.avail > 0n ? "" : "disabled"}>提现</button></span></div>`).join("") || `<p class="hint">没有代币。</p>`}</div>
+      <span class="row" style="gap:6px"><button class="ghost" data-fund="${st.tokens.indexOf(t)}"${t.info.decimals == null ? " disabled" : ""}>注资</button><button class="danger" data-wdgo="${st.tokens.indexOf(t)}" ${t.avail > 0n ? "" : "disabled"}>提现</button></span></div>`).join("") || `<p class="hint">没有代币。</p>`}</div>
   <p class="hint" style="margin:6px 0 0">可提现的是「庄家可用资金」；还没开奖、结算的注单所预留的资金要等结算后才能提。</p>
   <div class="row" style="margin:12px 0 4px">${actions}</div>
   <p class="hint">暂停后玩家不能开新局或下注；进行中的局照常开奖、结算、领奖。</p>
@@ -823,7 +919,11 @@ function aggregate(d) {
   return { tokens, daily, active, players };
 }
 
-const tokInfo = (a) => st.tokens.find((t) => t.info.address.toLowerCase() === a.toLowerCase())?.info || { address: a, symbol: short(a), decimals: 18 };
+// A token the game does not list (yet) is read by itself (readData); one that cannot be read has decimals null.
+const dataTokens = new Map();
+const tokInfo = (a) => { const t = st.tokens.find((x) => x.info.address.toLowerCase() === a.toLowerCase())?.info; return (t?.decimals != null ? t : dataTokens.get(a.toLowerCase())) || t || { address: a, symbol: short(a), decimals: null }; };
+const readTokens = (recs) => Promise.all([...new Set(recs.map((r) => r.token))].filter((a) => tokInfo(a).decimals == null)
+  .map((a) => G.tokenInfo(st.w.provider, st.w.chainId, a).then((t) => { dataTokens.set(a.toLowerCase(), t); }, () => {})));
 const fmtSigned = (v, info) => (v < 0n ? "−" + G.fmt(-v, info) : G.fmt(v, info));
 
 function barChart(vals, labels, color) {
@@ -866,6 +966,7 @@ async function readData(ck, days, redo) {
   try {
     const res = redo ? { ...(await fromChain(s)), source: "chain", redone: true } : await scanData(s);
     live();
+    await readTokens(res.recs); live();
     if (redo) res.diff = dataDiff(was, res);
     st.dataCache[ck] = res; st.dataRun = null;
   } catch (e) {
@@ -910,7 +1011,7 @@ function paintData(ck, days) {
   const uniqDays = [...new Set(dayKeys)];
   const sel = st.dataTok, info = sel ? tokInfo(sel) : null;
   const dauVals = uniqDays.map((k) => agg.daily.get(k)?.players.size || 0);
-  const ggrVals = uniqDays.map((k) => { const x = agg.daily.get(k)?.tok.get(sel); return x ? Number(ethers.formatUnits(x.bet - x.pay, info.decimals)) : 0; });
+  const ggrVals = uniqDays.map((k) => { const x = agg.daily.get(k)?.tok.get(sel); return x ? Number(G.units(x.bet - x.pay, info)) : 0; });
   const kpi = (k, v, note = "") => `<div class="kpi"><span class="k">${k}</span><b>${v}</b>${note ? `<small>${note}</small>` : ""}</div>`;
   const tokRows = toks.map((a) => { const t = agg.tokens.get(a), i = tokInfo(a), ggr = t.bet - t.pay;
     const rtp = t.bet ? (Number(t.pay * 10000n / t.bet) / 100).toFixed(2) + "%" : "—";
@@ -956,8 +1057,8 @@ $("dataPane").addEventListener("click", (e) => {
     const res = st.dataCache[`${st.router}:${st.dataDays}`], agg = aggregate(res);
     const lines = [["date", "game", "router", "active_players", "bets", "token", "staked", "paid", "house_gross", "source"].join(",")];
     for (const [k, x] of [...agg.daily.entries()].sort()) for (const [a, y] of x.tok) {
-      const i = tokInfo(a), u = (v) => ethers.formatUnits(v, i.decimals);
-      lines.push([k, st.game.key, st.router, x.players.size, x.bets, i.symbol, u(y.bet), u(y.pay), u(y.bet - y.pay), csvSource(res)].join(","));
+      const i = tokInfo(a), u = (v) => (i.decimals == null ? String(v) : ethers.formatUnits(v, i.decimals));
+      lines.push([k, st.game.key, st.router, x.players.size, x.bets, i.decimals == null ? `${i.symbol} (base units)` : i.symbol, u(y.bet), u(y.pay), u(y.bet - y.pay), csvSource(res)].join(","));
     }
     const url = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/csv" }));
     const a = document.createElement("a"); a.href = url; a.download = `${st.game.key}-${st.dataDays}d.csv`; a.click();
@@ -968,41 +1069,43 @@ $("dataPane").addEventListener("click", (e) => {
 // ---------- tokens ----------
 const extraTokensKey = () => `gameops_tokens:${st.w.chainId}:${st.router.toLowerCase()}`;
 
+// { tokens, chainTokens, logTokens } of the game open now; the caller puts them in place.
 async function loadTokens() {
+  const g = gameContract(), type = st.game.type;
+  let logTokens = st.logTokens;
   const set = new Map([[NATIVE, true]]);
   const reg = G.lsGet(`gameops_routers:${st.w.chainId}`, []).find((r) => r.router.toLowerCase() === st.router.toLowerCase());
   for (const a of reg?.tokens || []) set.set(ethers.getAddress(a), true);
   for (const a of G.lsGet(extraTokensKey(), [])) set.set(ethers.getAddress(a), true);
   // On-chain list (SPEC D19); null on impls before it. Tokens allowed before the upgrade are
   // only found through TokenAllowed events (or the local records) until they are relisted.
-  st.chainTokens = await gameContract().tokenList().then((l) => new Set(l.map((a) => ethers.getAddress(a))), () => null);
-  for (const a of st.chainTokens || []) set.set(a, true);
-  if (!st.logTokens) {
-    st.logTokens = [];
+  const chainTokens = await g.tokenList().then((l) => new Set(l.map((a) => ethers.getAddress(a))), () => null);
+  for (const a of chainTokens || []) set.set(a, true);
+  if (!logTokens) {
+    logTokens = [];
     try {
-      const g = gameContract();
       const logs = await g.queryFilter(g.filters.TokenAllowed(), reg?.block ?? 0);
-      st.logTokens = [...new Set(logs.map((l) => ethers.getAddress(l.args.token)))];
+      logTokens = [...new Set(logs.map((l) => ethers.getAddress(l.args.token)))];
     } catch {}
   }
-  for (const a of st.logTokens) set.set(a, true);
-  const g = gameContract();
-  st.tokens = await Promise.all([...set.keys()].map(async (a) => {
-    const info = await G.tokenInfo(st.w.provider, st.w.chainId, a).catch(() => ({ address: a, symbol: "?", decimals: 18 }));
+  for (const a of logTokens) set.set(a, true);
+  const tokens = await Promise.all([...set.keys()].map(async (a) => {
+    const info = await G.tokenInfo(st.w.provider, st.w.chainId, a).catch(() => ({ address: a, symbol: "?", decimals: null })); // never a guess: amounts would be off by powers of ten
     const t = { info, allowed: await g.isTokenAllowed(a), avail: await g.availableLiquidity(a) };
     // House rake (SPEC D21): null on impls before it.
     [t.rakeBps, t.rakeTotal] = await Promise.all([g.rakeBps(a).then(Number, () => null), g.rakeTotal(a).catch(() => null)]);
     // Open but missing from the on-chain list: allowed before the upgrade to D19.
-    t.unlisted = st.chainTokens != null && t.allowed && !st.chainTokens.has(a);
+    t.unlisted = chainTokens != null && t.allowed && !chainTokens.has(a);
     // cap: null on battle impls before v1.0.2 (no maxStakeCap).
-    if (st.game.type === "fruit") [t.minStake, t.cap, t.symbolCap] = await Promise.all([g.minStake(a), g.maxStakeCap(a), g.maxSymbolStake(a)]);
-    else if (hasStake()) [t.minStake, t.maxStake, t.cap] = await Promise.all([g.minStake(a), g.maxStake(a), g.maxStakeCap(a).catch(() => null)]);
+    if (type === "fruit") [t.minStake, t.cap, t.symbolCap] = await Promise.all([g.minStake(a), g.maxStakeCap(a), g.maxSymbolStake(a)]);
+    else if (type !== "draw") [t.minStake, t.maxStake, t.cap] = await Promise.all([g.minStake(a), g.maxStake(a), g.maxStakeCap(a).catch(() => null)]);
     else {
       const [lim, reserved, pending] = await Promise.all([g.betLimits(a), g.reservedLiquidity(a), g.pendingWithdrawalTotal(a)]);
       Object.assign(t, { minBet: lim[0], maxBet: lim[1], reserved, pending });
     }
     return t;
   }));
+  return { tokens, chainTokens, logTokens };
 }
 
 const hasStake = () => st.game.type !== "draw";
@@ -1015,8 +1118,10 @@ function renderTokens() {
     : "这里列出合约记录的代币（所有开放过的代币，停止开放后仍保留），以及原生币、部署时设置的代币、TokenAllowed 事件找到的代币与你手动加入的代币。"
       + (unlisted ? `<br><span class="warn">${unlisted} 个代币是升级前开放的，还不在合约的代币清单里。按「补登」写入清单，开放状态与设置都不变。</span>` : "");
   const f = (v, t) => G.fmt(v, t.info);
-  const u = (v, t) => { const s = ethers.formatUnits(v, t.info.decimals); return s.endsWith(".0") ? s.slice(0, -2) : s; };
+  const u = (v, t) => G.units(v, t.info);
   $("tokenList").innerHTML = st.tokens.map((t, i) => {
+    // Without the decimals no amount can be typed in: only what needs none stays (stop, relist, rake, withdraw all).
+    const raw = t.info.decimals == null, off = raw ? " disabled" : "";
     const stats = [`<div class="stat main"><span class="k">庄家可用资金</span><b>${esc(f(t.avail, t))}</b></div>`];
     if (fruit) {
       stats.push(`<div class="stat"><span class="k">单一图案上限</span><b>${t.symbolCap ? esc(f(t.symbolCap, t)) : `<span class="warn">未设置（不能开放）</span>`}</b></div>`);
@@ -1030,26 +1135,27 @@ function renderTokens() {
     const lowWarn = fruit && t.symbolCap && t.avail < t.symbolCap * (G.FRUIT_MAX_MULTIPLIER - 1n)
       ? `<div class="banner warn">庄家可用资金低于上限的 199 倍，押满上限的 BAR 会被拒。</div>` : "";
     const limits = stake
-      ? `<div class="row"><label class="field">最低押注<input type="text" data-in="minStake" value="${esc(u(t.minStake, t))}"></label><button class="ghost" data-a="minStake">设置</button></div>
-        ${t.cap == null ? "" : `<div class="row"><label class="field">单局上限（0 = 不限）<input type="text" data-in="cap" value="${esc(u(t.cap, t))}"></label><button class="ghost" data-a="cap">设置</button></div>`}
-        ${fruit ? `<div class="row"><label class="field">单一图案上限（必填）<input type="text" data-in="symbolCap" value="${esc(u(t.symbolCap, t))}"></label><button class="ghost" data-a="symbolCap">设置</button></div>` : ""}`
-      : `<div class="row"><label class="field">单注下限（0 = 不限）<input type="text" data-in="minBet" value="${esc(u(t.minBet, t))}"></label>
-           <label class="field">单注上限（0 = 不限）<input type="text" data-in="maxBet" value="${esc(u(t.maxBet, t))}"></label></div>
-         <div class="row"><button class="ghost" data-a="limits">设置上下限</button></div>`;
+      ? `<div class="row"><label class="field">最低押注<input type="text" data-in="minStake"${off} value="${esc(u(t.minStake, t))}"></label><button class="ghost" data-a="minStake"${off}>设置</button></div>
+        ${t.cap == null ? "" : `<div class="row"><label class="field">单局上限（0 = 不限）<input type="text" data-in="cap"${off} value="${esc(u(t.cap, t))}"></label><button class="ghost" data-a="cap"${off}>设置</button></div>`}
+        ${fruit ? `<div class="row"><label class="field">单一图案上限（必填）<input type="text" data-in="symbolCap"${off} value="${esc(u(t.symbolCap, t))}"></label><button class="ghost" data-a="symbolCap"${off}>设置</button></div>` : ""}`
+      : `<div class="row"><label class="field">单注下限（0 = 不限）<input type="text" data-in="minBet"${off} value="${esc(u(t.minBet, t))}"></label>
+           <label class="field">单注上限（0 = 不限）<input type="text" data-in="maxBet"${off} value="${esc(u(t.maxBet, t))}"></label></div>
+         <div class="row"><button class="ghost" data-a="limits"${off}>设置上下限</button></div>`;
     return `<div class="tok" data-i="${i}">
     <div class="head"><span class="tokname"><b>${esc(t.info.symbol)}</b> <span class="hint mono">${t.info.native ? "原生币" : esc(t.info.address)}</span></span>
       <span class="row" style="gap:8px">${t.allowed ? `<span class="pill st ok">开放下注</span>` : `<span class="pill st">未开放</span>`}
       ${t.unlisted ? `<span class="pill st warn" title="升级前开放的代币，合约的代币清单里还没有">未登记</span><button class="ghost" data-a="relist">补登</button>` : ""}
-      <button class="ghost" data-a="toggle">${t.allowed ? "停止开放" : "开放下注"}</button></span></div>
-    <div class="stats">${stats.join("")}</div>${lowWarn}
+      <button class="ghost" data-a="toggle"${raw && !t.allowed ? " disabled" : ""}>${t.allowed ? "停止开放" : "开放下注"}</button></span></div>
+    <div class="stats">${stats.join("")}</div>${lowWarn}${raw ? `<div class="banner warn">读不到这个代币的小数位，金额以最小单位显示；需要换算金额的功能（注资、限额、开放下注）已停用。可能是节点暂时出错，请重新整理页面再试。</div>` : ""}
     <div class="tokgrid">
       <div class="sub"><h4>下注限制</h4>${limits}${rake}</div>
-      <div class="sub"><h4>注资</h4><div class="row"><label class="field">注资金额<input type="text" data-in="fund" placeholder="0"></label><button data-a="fund">注资</button></div>
+      <div class="sub"><h4>注资</h4><div class="row"><label class="field">注资金额<input type="text" data-in="fund" placeholder="0"${off}></label><button data-a="fund"${off}>注资</button></div>
         <p class="hint" style="margin:6px 0 0">从你的钱包转入庄家资金。</p></div>
       <div class="sub"><h4>提现</h4>
-        <div class="row"><label class="field">提现金额<input type="text" data-in="wd" placeholder="0"></label><button class="ghost" data-a="max">全部</button></div>
+        ${raw ? `<p class="hint" style="margin:0">读不到小数位，只能全部提现：${esc(f(t.avail, t))}</p>`
+          : `<div class="row"><label class="field">提现金额<input type="text" data-in="wd" placeholder="0"></label><button class="ghost" data-a="max">全部</button></div>`}
         <div class="row" style="margin-top:8px"><label class="field">收款地址<input type="text" class="mono" data-in="to" value="${esc(st.w.account)}"></label></div>
-        <div class="row" style="margin-top:8px"><button class="danger" data-a="withdraw">提现</button></div></div>
+        <div class="row" style="margin-top:8px"><button class="danger" data-a="withdraw">${raw ? "全部提现" : "提现"}</button></div></div>
     </div></div>`;
   }).join("") || `<div class="hint">没有代币。</div>`;
 }
@@ -1058,12 +1164,17 @@ $("tokenList").onclick = async (e) => {
   const b = e.target.closest("[data-a]"); if (!b) return;
   const box = b.closest(".tok"), t = st.tokens[Number(box.dataset.i)];
   const val = (k) => box.querySelector(`[data-in="${k}"]`).value;
-  const g = gameContract(st.w.signer), sym = t.info.symbol;
+  const g = gameContract(st.w.signer), sym = t.info.symbol, router = st.router; // of the game this was pressed in, to the end
+  const raw = t.info.decimals == null, a = b.dataset.a;
+  // Fruit machine: a bet is spread over 8 symbols, so nobody can bet the minimum when 8 caps are below it.
+  const tooLow = (min, cap) => st.game.type === "fruit" && cap > 0n && cap * 8n < min && `单一图案上限 × 8 低于最低押注，没有人能下注。`;
   try {
-    switch (b.dataset.a) {
+    if (raw && !["relist", "rake", "withdraw"].includes(a) && !(a === "toggle" && t.allowed)) return toast("读不到这个代币的小数位，这个功能已停用。", true);
+    switch (a) {
       case "toggle":
         if (!t.allowed && hasStake() && t.minStake === 0n) return toast("请先设置最低押注，再开放这个代币。", true);
         if (!t.allowed && st.game.type === "fruit" && t.symbolCap === 0n) return toast("请先设置单一图案上限，再开放这个代币。", true);
+        if (!t.allowed && tooLow(t.minStake, t.symbolCap)) return toast(tooLow(t.minStake, t.symbolCap), true);
         return act(t.allowed ? `停止开放 ${sym}` : `开放 ${sym}`, () => g.setTokenAllowed(t.info.address, !t.allowed));
       case "relist":
         // Allowing an already allowed token again only adds it to tokenList() (SPEC D19).
@@ -1072,6 +1183,7 @@ $("tokenList").onclick = async (e) => {
         const v = G.parseAmount(val("minStake"), t.info.decimals, "最低押注");
         if (v === 0n) return toast("最低押注必须大于 0。", true);
         if (t.cap && v > t.cap) return toast("最低押注不能高于单局上限。", true);
+        if (tooLow(v, t.symbolCap)) return toast(tooLow(v, t.symbolCap), true);
         return act(`设置 ${sym} 最低押注`, () => g.setMinStake(t.info.address, v));
       }
       case "cap": {
@@ -1082,13 +1194,12 @@ $("tokenList").onclick = async (e) => {
       case "symbolCap": {
         const v = G.parseAmount(val("symbolCap"), t.info.decimals, "单一图案上限");
         if (v === 0n) return toast("单一图案上限必须大于 0。", true);
+        if (tooLow(t.minStake, v)) return toast(tooLow(t.minStake, v), true);
         return act(`设置 ${sym} 单一图案上限`, () => g.setMaxSymbolStake(t.info.address, v));
       }
       case "rake": {
-        const txt = val("rake").trim(), pct = Number(txt);
-        if (txt === "" || !Number.isFinite(pct) || pct < 0 || Math.round(pct * 100) > G.MAX_RAKE_BPS || Math.abs(pct * 100 - Math.round(pct * 100)) > 1e-9)
-          return toast(`抽水请输入 0～${G.MAX_RAKE_BPS / 100} 之间、最多两位小数的百分比。`, true);
-        const bps = Math.round(pct * 100);
+        const txt = val("rake").trim(), bps = /^\d{1,3}(\.\d{1,2})?$/.test(txt) ? Number(ethers.parseUnits(txt, 2)) : NaN; // plain decimals only: Number() also takes 0x10 and 1e1
+        if (!(bps <= G.MAX_RAKE_BPS)) return toast(`抽水请输入 0～${G.MAX_RAKE_BPS / 100} 之间、最多两位小数的百分比。`, true);
         return act(`设置 ${sym} 抽水 ${bps / 100}%`, () => g.setRakeBps(t.info.address, bps));
       }
       case "limits": {
@@ -1099,16 +1210,13 @@ $("tokenList").onclick = async (e) => {
       case "fund": {
         const v = G.parseAmount(val("fund"), t.info.decimals, "注资金额");
         if (v === 0n) return toast("请输入注资金额。", true);
-        if (t.info.native) return act(`注资 ${G.fmt(v, t.info)}`, () => g.fundHouse(NATIVE, v, { value: v }));
-        const erc = new ethers.Contract(t.info.address, G.ERC20_ABI, st.w.signer);
-        if ((await erc.allowance(st.w.account, st.router)) < v && !(await act(`授权 ${sym}`, () => erc.approve(st.router, v)))) return;
-        return act(`注资 ${G.fmt(v, t.info)}`, () => g.fundHouse(t.info.address, v));
+        return await once("fund:" + router, () => deposit(router, t.info, v));
       }
       case "max":
-        box.querySelector('[data-in="wd"]').value = ethers.formatUnits(t.avail, t.info.decimals).replace(/\.0$/, "");
+        box.querySelector('[data-in="wd"]').value = G.units(t.avail, t.info);
         return;
       case "withdraw": {
-        const v = G.parseAmount(val("wd"), t.info.decimals, "提现金额"), to = val("to").trim();
+        const v = raw ? t.avail : G.parseAmount(val("wd"), t.info.decimals, "提现金额"), to = val("to").trim();
         if (v === 0n) return toast("请输入提现金额。", true);
         if (!ethers.isAddress(to) || to === NATIVE) return toast("收款地址不正确。", true);
         if (v > t.avail) return toast(`超过可用资金 ${G.fmt(t.avail, t.info)}。`, true);
@@ -1119,15 +1227,279 @@ $("tokenList").onclick = async (e) => {
   } catch (err) { toast(err.message, true); }
 };
 
+// ---------- deposits: sent once, also with two tabs, a reload or another game in between ----------
+// One record per chain, wallet and game (G.sendStore), written before the wallet is asked. While what it says was sent
+// has no known outcome, nothing more is paid into this game: this page shows it and keeps looking. Only two buttons get to
+// the wallet, 注资 without an open record, and 重新送出 after a warning; what the page does by itself is lookFund(), which
+// cannot send (lookOnly). Nothing else asks about the record: 暂停, 停止开放 and 提现 do not wait for it.
+//   { v, chainId, account, router, state: "open", createdAt, token: { address, symbol, decimals }, amount, from, steps, ... }
+//   { v, chainId, account, router, state: "idle", skip: the deposits known to be over, last: { token, amount, tx, at } }
+const fundKey = (router) => G.fundKey(st.w, router);
+const FUND_WORDS = {
+  lost: "另一个分页接手了这笔注资，或这一页停了太久，所以这里没有送出。",
+  cannotSave: "浏览器无法保存注资纪录（可能是无痕模式或空间已满），所以没有送出。请换一个浏览器设置再试。",
+  otherRecord: "保存的注资纪录和这个浏览器最后送出的那一笔不同，不能确定哪一笔有结果。请先到区块浏览器和钱包的交易纪录确认，再放弃这笔纪录。",
+  unread: (hash, why) => `读不到交易 ${hash} 的内容，不能核对是不是这笔注资，所以还不算有结果。（${why}）`,
+  readFailed: (why) => `读取链上纪录失败，不能确定这笔注资成功没有，所以没有再送出。（${why}）`,
+  cancelled: "这笔交易已在钱包取消，没有完成。",
+  other: (list) => `这笔注资开始后，链上有这个钱包的另一笔注资，但内容不同：${list}。不确定是不是同一笔，所以没有再送出。`,
+  tooEarly: "时间早于这笔注资",
+};
+const READ_MS = 10e3;
+const funds = new Map(); // router => { book, rec, shown, paying, looking, elsewhere, ask, other, error, note, timer, wait }
+function fundOf(router) {
+  const k = router.toLowerCase();
+  if (!funds.has(k)) funds.set(k, { book: G.sendStore(st.w, fundKey(router), FUND_WORDS), rec: null, shown: null, paying: false, looking: false, elsewhere: false, ask: false, other: null, error: "", note: "", timer: null, wait: 0 });
+  return funds.get(k);
+}
+const isFund = (router) => G.isFund(st.w, router);
+const isOpen = (j) => j?.state === "open", maySent = (j) => { const s = isOpen(j) && G.currentStep(j); return !!s && !!(s.tx || s.asked); };
+// Shows what is saved now. shown: its text, as the operator saw it when a button was pressed. Not book.read(): a page that
+// lost the record while it was sending must not take it back just by showing it.
+function showFund(router) {
+  const f = fundOf(router), text = f.book.raw();
+  if (text !== f.shown) Object.assign(f, { ask: false, other: null, error: "" });
+  Object.assign(f, { rec: f.book.parse(text, isFund(router)), shown: text });
+  if (st.router === router) renderFund();
+  return f.rec;
+}
+const fundIdle = (j, more) => ({ v: 1, chainId: st.w.chainId, account: st.w.account, router: j.router, state: "idle", skip: j.skip || [], last: j.last || null, ...more });
+// The outcome is known, or nothing was sent. paid: the receipt of the deposit.
+function closeFund(router, j, paid = null) {
+  const f = fundOf(router);
+  f.book.save(fundIdle(j, paid && { skip: [...(j.skip || []), paid.hash].slice(-50), last: { token: j.token, amount: j.amount, tx: paid.hash, at: Date.now() } }));
+  showFund(router);
+}
+
+// One step of a record. It returns when the step is done; every error that leaves the step without an outcome is not "failed".
+async function fundStep(router, j, s, how = {}) {
+  const f = fundOf(router), { address } = j.token, amount = BigInt(j.amount), me = st.w.account;
+  if (s.id === "approve") {
+    const erc = new ethers.Contract(address, G.ERC20_ABI, st.w.signer), enough = async () => (await erc.allowance(me, router)) >= amount;
+    if (await enough()) return null;
+    await f.book.sendOnce(j, s, { ...how, find: async () => ({}), send: () => erc.approve(router, amount) });
+    if (await enough()) return null;
+    Object.assign(s, { tx: null, asked: false, nonce: null, sig: null, first: null });
+    throw new Error("授权的交易已经完成，但读到的授权额度还不够这次注资，所以没有注资。再按一次「注资」会重新读取，不够才重新授权。");
+  }
+  const want = { to: router, data: G.HOUSE_IFACE.encodeFunctionData("fundHouse", [address, amount]), value: address === NATIVE ? amount : 0n };
+  // A smart wallet's transaction comes from somebody else and looks different; that its money arrived is what counts.
+  const paid = (rc) => rc?.status === 1 && rc.blockNumber > j.from && rc.logs.some((l) => {
+    if (!G.sameAddr(l.address, router)) return false;
+    try { const e = G.HOUSE_IFACE.parseLog(l); return e?.name === "HouseFunded" && G.sameAddr(e.args.from, me) && G.sameAddr(e.args.token, address) && e.args.amount === amount; } catch { return false; }
+  });
+  const differs = (t, rc) => (paid(rc) || (!G.sameAddr(t.from, me) && rc?.status !== 1) ? [] : f.book.notOurs(j, want, t, rc?.blockNumber));
+  return (await f.book.sendOnce(j, s, { ...how, want, differs, find: async (need) => (need ? f.book.findDeposit(j, router, address, want, need, differs) : {}) }))?.rc || null;
+}
+const amountOf = (x) => G.fmt(BigInt(x.amount), x.token);
+const stepLabel = (j, s) => (s.id === "approve" ? `授权 ${j.token.symbol}` : `注资 ${amountOf(j)}`);
+
+// What is left of an open record, with the wallet; only from the two buttons, inside f.book.lock().
+async function payFund(router, j) {
+  const f = fundOf(router);
+  f.paying = true; showFund(router);
+  try { await payRest(router, j, f); } finally { f.paying = false; }
+}
+async function payRest(router, j, f) {
+  for (const s of j.steps) {
+    if (s.status === "done") continue;
+    const went = await actBy(stepLabel(j, s), async (onSent) => {
+      try {
+        const rc = await fundStep(router, j, s, { onSent: () => { onSent(); showFund(router); } });
+        s.status = "done"; s.again = false;
+        if (s.id !== "fund") f.book.save(j);
+        else try { closeFund(router, j, rc); } catch (e) { console.warn("closeFund", e); } // it is paid in all the same; the record still has the hash, and is looked up again
+      } catch (e) {
+        s.again = false;
+        if (e.lost || !f.book.owns()) { // the record is another page's now. A hash only this page knows is said here
+          if (s.tx && !(f.book.raw() || "").includes(s.tx)) f.note = `这一页刚才送出了「${stepLabel(j, s)}」的交易 ${s.tx}，但注资纪录已经由另一个分页接手。请先到区块浏览器确认这笔交易，不要重新注资。`;
+        } else if (!maySent(j)) closeFund(router, j);
+        else { f.book.keep(j); showFund(router); f.ask = !!e.ask; f.other = e.other || null; f.error = G.errMsg(e); }
+        throw e;
+      }
+    });
+    if (!went) break;
+  }
+  if (f.book.owns() && isOpen(j) && G.currentStep(j) && !maySent(j)) closeFund(router, j); // 上一个操作还在处理中: nothing was sent
+}
+const FUND_BUSY = "另一个分页正在处理这个游戏的注资，所以这里没有送出。请到那个分页看结果；那个分页已经关掉的话，请等 3 分钟再试。";
+const FUND_OPEN = "这个游戏有一笔注资还没有结果，所以没有再送出。请看上方的纪录。";
+const FUND_CHANGED = "这个游戏的注资纪录刚在另一个分页改变，所以没有送出，画面已更新。确定还要注资的话，请再按一次。";
+// Runs fn with the record as it is saved, if that is what the operator saw at the press (shown).
+async function withFund(router, shown, fn) {
+  const f = fundOf(router);
+  try {
+    const r = await f.book.lock(async () => {
+      const j = f.book.read(isFund(router));
+      if (f.book.saved !== shown) return toast(isOpen(j) || j?.broken != null ? FUND_OPEN : FUND_CHANGED, true);
+      await fn(j, f);
+    });
+    if (r === G.BUSY) toast(FUND_BUSY, true);
+  } finally {
+    showFund(router); watchFund(router, 3000);
+  }
+}
+async function deposit(router, info, amount) {
+  const f = fundOf(router), shown = f.shown;
+  if (isOpen(f.rec) || f.rec?.broken != null) { toast(FUND_OPEN, true); return watchFund(router); }
+  if (!(await mayFund(router))) return;
+  await withFund(router, shown, async (old) => {
+    if (isOpen(old) || old?.broken != null) return toast(FUND_OPEN, true);
+    if (st.busy) return toast("上一个操作还在处理中，请稍候。", true);
+    const job = jobFunding(router);
+    if (job) return toast(job, true);
+    const p = st.w.provider, native = info.address === NATIVE;
+    const label = G.fmt(amount, info);
+    // No record does not mean that nothing is under way: another browser or an older version of this page kept none here.
+    // waiting: how many transactions the wallet has. What cannot be read is not "none": nothing is sent then.
+    const read = async () => {
+      const from = await G.headFrom(p), approve = !native && (await new ethers.Contract(info.address, G.ERC20_ABI, p).allowance(st.w.account, router)) < amount;
+      const [all, mined] = await Promise.all(["pending", "latest"].map((at) => p.getTransactionCount(st.w.account, at)));
+      if (![all, mined].every(Number.isSafeInteger) || all < mined) throw new Error(`节点回传的交易数不合理：${all}、${mined}`);
+      return { from, approve, waiting: all - mined };
+    };
+    const { from, approve, waiting } = await G.inTime(read(), READ_MS)
+      .catch((e) => { throw new Error(`读不到注资前要核对的链上资料，不能确定钱包有没有还在等待的交易，所以没有送出注资。请稍后再按一次「注资」；一直读不到的话，请在钱包换一个 RPC 节点。（${G.errMsg(e)}）`); });
+    if (waiting > 0 && !confirm(`这个钱包有 ${waiting} 笔交易还在等待上链，这一页不知道内容，可能包含上一次的注资（例如旧版页面、别的浏览器送出的）。\n\n请先到钱包的交易纪录确认。如果里面已经有这笔注资，再送出就会付两次。确定要注资 ${label}？`)) return;
+    const j = fundIdle({ router, ...(old || {}) }, { state: "open", createdAt: Date.now(), token: { address: info.address, symbol: info.symbol, decimals: info.decimals }, amount: String(amount), from,
+      steps: [...(approve ? [{ id: "approve", status: "todo" }] : []), { id: "fund", status: "todo" }] });
+    await f.book.begin(j); f.note = "";
+    // Again, now that this record is saved: deploy.html saves its own first and then looks for this one, so one of the two sees the other.
+    const now = jobFunding(router);
+    if (now) { closeFund(router, j); return toast(now, true); }
+    await payFund(router, j);
+  });
+}
+// deploy.html pays into games as well, and has its own record of it. Why nothing may be sent from here, "" when nothing speaks
+// against it. A record that cannot be read or understood may be all that is left of a deposit.
+function jobFunding(router) {
+  const book = G.sendStore(st.w, `gameops_job:${st.w.chainId}:${st.w.account.toLowerCase()}`, {}), j = book.parse(book.raw(), G.isJob);
+  const s = j?.state === "running" && G.currentStep(j), [kind, key] = String(s?.id || "").split(":"), to = j?.routers?.[key];
+  const unknown = j?.broken != null || (kind === "fund" && !to);
+  if (unknown) return "部署页保存的进度已损坏或读不到，不能确定里面有没有这个游戏的注资，所以没有送出。请先到部署页核对，再放弃那次部署。";
+  // v: a job from before the page kept `asked` does not say whether the wallet was asked (adoptOldJob).
+  return kind === "fund" && (s.tx || s.asked || j.v !== 2) && G.sameAddr(to, router) ? "部署页有一笔这个游戏的注资还没有结果，所以没有送出。请先到部署页按「继续」核对，或放弃那次部署。" : "";
+}
+
+// Looks for the outcome of an open record. Never sends, and does not hold up anything else on the page (st.busy).
+async function lookFund(router) {
+  const f = fundOf(router);
+  if (f.looking) return;
+  f.looking = true; f.elsewhere = false;
+  let over = null; // what to say when it is over
+  try {
+    showFund(router);
+    const r = await f.book.lock(async () => {
+      const j = f.book.read(isFund(router));
+      if (!isOpen(j)) return;
+      await f.book.checkClaims(j);
+      const s = G.currentStep(j), label = stepLabel(j, s);
+      s.again = false;
+      if (!maySent(j)) { closeFund(router, j); f.note = `上次的「注资 ${amountOf(j)}」中断了，还没有送出注资。需要的话请再按一次「注资」。`; return; }
+      try {
+        const rc = await fundStep(router, j, s, { lookOnly: true });
+        if (s.id === "fund" && !rc) return; // cannot be: something was sent
+        closeFund(router, j, rc);
+        if (rc) over = [`${label}：完成`];
+        else over = [f.note = `上次只完成了 ${j.token.symbol} 的授权，还没有注资 ${amountOf(j)}。需要的话请再按一次「注资」，不用重新授权。`];
+      } catch (e) {
+        if (e.lost || !f.book.owns()) return;
+        if (!maySent(j)) { closeFund(router, j); f.note = `上次的「${label}」没有完成：${G.errMsg(e)}`; over = [`${label}失败：${G.errMsg(e)}`, true]; return; }
+        f.book.keep(j); showFund(router);
+        f.ask = !!e.ask; f.other = e.other || null; f.error = G.errMsg(e);
+      }
+    });
+    f.elsewhere = r === G.BUSY;
+  } catch (e) { f.error = G.errMsg(e); }
+  finally { f.looking = false; showFund(router); }
+  if (over) {
+    toast(...over);
+    const typed = [...$("tokenList").querySelectorAll("input")].some((x) => x.value !== x.defaultValue); // refresh() draws them anew
+    if (st.router === router && !st.busy && !typed) refresh();
+  }
+}
+// Looks now, or in `ms`, and again as long as there is no outcome: soon at first, then more rarely. Stops when another game is opened.
+const WATCH_MS = 3000, WATCH_MAX_MS = 300e3;
+function watchFund(router, ms = 0) {
+  const f = fundOf(router);
+  clearTimeout(f.timer);
+  if (!ms) f.wait = 0;
+  f.timer = setTimeout(async () => {
+    if (st.router !== router || f.looking || !isOpen(showFund(router))) return;
+    if (pressed.has("fund:" + router)) return watchFund(router, WATCH_MS); // the operator is at it
+    await lookFund(router);
+    f.wait = f.elsewhere ? WATCH_MS : Math.min(WATCH_MAX_MS, Math.max(WATCH_MS, f.wait * 2));
+    if (isOpen(f.rec)) watchFund(router, f.wait);
+  }, ms);
+}
+addEventListener("storage", (e) => { if (st.w && st.router && (e.key === fundKey(st.router) || e.key == null)) { showFund(st.router); watchFund(st.router, WATCH_MS); } });
+
+const fundTime = (ms) => new Date(ms).toLocaleString();
+function renderFund() {
+  if (!st.router) return;
+  const router = st.router, f = fundOf(router), j = f.rec, box = $("fundBar");
+  const note = f.note ? `<div class="banner warn" id="fundNote">${esc(f.note)}</div>` : "";
+  if (j?.broken != null) {
+    box.innerHTML = `${note}<div class="banner err open"><b>保存的注资纪录已损坏</b>，不知道上一次注资有没有送出，所以先不能注资。请把下面的内容拷贝保存，到区块浏览器和钱包的交易纪录确认，再按「放弃这笔纪录」。暂停、停止开放、提现照常可用。
+      <textarea readonly class="mono" style="min-height:70px">${esc(j.broken)}</textarea>
+      <div class="row" style="margin-top:8px"><button class="ghost" id="fundDropBtn">放弃这笔纪录</button></div></div>`;
+  } else if (isOpen(j)) {
+    const s = G.currentStep(j), approve = s.id === "approve";
+    const state = f.paying ? "正在处理：请看钱包，或等待交易上链…" : f.looking ? "正在核对链上，有结果会自动更新…" : f.elsewhere ? "另一个分页正在处理这笔注资。那个分页已经关掉的话，请等 3 分钟再试。" : f.error || "等待核对链上…";
+    box.innerHTML = `${note}<div class="banner warn open"><b>${approve ? "有一笔注资的授权还没有结果" : "有一笔注资还没有结果"}</b>：${esc(amountOf(j))}${approve ? "（正在授权，还没有注资）" : ""}，${esc(fundTime(j.createdAt))}
+      <div>${s.tx ? `交易 <span class="mono">${esc(s.tx)}</span>` : "这里没有交易 hash（可能还没有在钱包确认，或页面在拿到 hash 之前关闭）"}</div>
+      <div id="fundState">${esc(state)}</div>
+      <div class="hint">有结果之前不能再注资这个游戏。交易卡住时可以在钱包加速或取消。暂停、停止开放、提现照常可用。</div>
+      ${f.paying || f.looking ? "" : `<div class="row" style="margin-top:8px"><button class="ghost" id="fundLookBtn">重新查</button>${f.ask ? `<button class="ghost" id="fundSendBtn">确认没有成功，重新送出</button>` : ""}<button class="ghost" id="fundDropBtn">放弃这笔纪录</button></div>`}</div>`;
+  } else {
+    box.innerHTML = note + (j?.last ? `<p class="hint" id="fundLast" style="margin:0 0 12px">最近一次注资：${esc(amountOf(j.last))}，${esc(fundTime(j.last.at))} 确认完成，交易 <span class="mono">${esc(j.last.tx)}</span></p>` : "");
+  }
+}
+$("fundBar").onclick = (e) => {
+  const id = e.target.closest("button")?.id, router = st.router;
+  if (id === "fundLookBtn") watchFund(router);
+  if (id === "fundSendBtn") once("fund:" + router, () => resendFund(router)).catch((err) => toast(G.errMsg(err), true));
+  if (id === "fundDropBtn") once("fund:" + router, () => dropFund(router)).catch((err) => toast(G.errMsg(err), true));
+};
+const ONLY_ALLOWANCE = "这一步只是授权，还没有注资：最多多授权一次（多付 gas），不会多付资金。";
+// The operator looked and says that it was not done. The chain is asked once more all the same.
+async function resendFund(router) {
+  const f = fundOf(router), { shown, rec: seen, other } = f;
+  if (!isOpen(seen) || !f.ask) return;
+  if (!confirm(`重新送出「${stepLabel(seen, G.currentStep(seen))}」？\n\n请先到区块浏览器和钱包的交易纪录确认：上一次的交易没有成功，也不在等待中。${G.currentStep(seen).id === "approve" ? ONLY_ALLOWANCE : "它如果之后才成功，这笔注资会付两次。"}`)) return;
+  if (!(await mayFund(router))) return;
+  await withFund(router, shown, async (j) => {
+    if (st.busy) return toast("上一个操作还在处理中，请稍候。", true);
+    await f.book.checkClaims(j);
+    G.currentStep(j).again = true; j.skip = [...j.skip, ...(other || [])];
+    await payFund(router, j);
+  });
+}
+// Forgets a record without an outcome: the way out when the chain cannot tell, whatever the node answers.
+async function dropFund(router) {
+  const f = fundOf(router), { shown, rec: seen } = f;
+  if (!seen || (!isOpen(seen) && seen.broken == null)) return;
+  await withFund(router, shown, async (j) => {
+    const s = G.currentStep(j), state = s ? await f.book.stateOf(s) : "", twice = "它如果已经成功或之后才成功，再注资就会付两次。请先到区块浏览器和钱包的交易纪录确认。";
+    if (!confirm(`放弃这笔注资纪录？之后这一页不再追踪它，也不再挡住下一次注资。\n\n${isOpen(j) ? amountOf(j) + "。" : "纪录已损坏，不确定里面有没有已经送出的交易。"}${state}${s?.id === "approve" ? ONLY_ALLOWANCE : twice}`)) return;
+    await f.book.endClaims();
+    if (!f.book.owns()) return toast(FUND_CHANGED, true);
+    f.book.save(fundIdle(isOpen(j) ? j : { router }, s?.tx ? { skip: [...j.skip, s.tx] } : {}));
+    f.note = "";
+  });
+}
+
 $("tokenAddBtn").onclick = async () => {
   const a = $("tokenInput").value.trim();
   if (!ethers.isAddress(a) || a === NATIVE) return toast("请输入 ERC20 合约地址。", true);
+  const key = extraTokensKey(), view = st.view; // of the game it is added in
   try { await G.tokenInfo(st.w.provider, st.w.chainId, a); } catch (e) { return toast("读取代币失败：" + G.errMsg(e), true); }
-  const list = G.lsGet(extraTokensKey(), []);
+  const list = G.lsGet(key, []);
   if (!list.some((x) => x.toLowerCase() === a.toLowerCase())) list.push(ethers.getAddress(a));
-  G.lsSet(extraTokensKey(), list);
+  G.lsSet(key, list);
+  if (st.view !== view) return;
   $("tokenInput").value = "";
-  await loadTokens(); renderTokens();
+  await refresh();
 };
 
 // ---------- params ----------
@@ -1141,7 +1513,7 @@ function renderParams() {
       <div class="row"><label class="field">每人同时进行局数${G.rangeHtml({ attrs: 'id="pActive"', min: 1, max: L.maxPlayerActiveRounds, value: i.maxActive, unit: "局" })}</label><button class="ghost" id="pActiveBtn">设置</button></div>
       <div class="row" style="margin-top:8px"><label class="field">createRound 的 deadline 上限（V2 不使用，保留兼容）${G.rangeHtml({ attrs: 'id="pJoin"', min: 1, max: L.maxJoinWindow, value: i.joinWindow, unit: "秒" })}</label><button class="ghost" id="pJoinBtn">设置</button></div>`;
     const g = () => gameContract(st.w.signer);
-    $("pRevealBtn").onclick = () => setInt("pReveal", 1, L.maxRevealWindow, "开牌期限", (v) => g().setRevealWindow(v));
+    $("pRevealBtn").onclick = () => setInt("pReveal", 1, L.maxRevealWindow, "开牌期限", (v) => g().setRevealWindow(v), "玩家开局后要在这段时间内让开牌交易上链，否则判输。");
     $("pActiveBtn").onclick = () => setInt("pActive", 1, L.maxPlayerActiveRounds, "每人同时进行局数", (v) => g().setMaxPlayerActiveRounds(v));
     $("pJoinBtn").onclick = () => setInt("pJoin", 1, L.maxJoinWindow, "deadline 上限", (v) => g().setMaxJoinWindow(v));
     return;
@@ -1162,8 +1534,8 @@ function renderParams() {
     const max = G.BLACKJACK_LIMITS.maxActionWindow;
     $("params").innerHTML = `
       <div class="row"><label class="field">行动期限${G.rangeHtml({ attrs: 'id="pAction"', min: 1, max, value: i.actionWindow, unit: "秒" })}</label><button class="ghost" id="pActionBtn">设置</button></div>
-      <p class="hint">玩家每次要牌、停牌都要在这段时间内送出，否则该局判输。从每一局的下一个动作起生效。</p>`;
-    $("pActionBtn").onclick = () => setInt("pAction", 1, max, "行动期限", (v) => gameContract(st.w.signer).setActionWindow(v));
+      <p class="hint">玩家每次要牌、停牌都要在这段时间内送出，否则该局判输。进行中的手牌也受影响，从下一个动作起适用。</p>`;
+    $("pActionBtn").onclick = () => setInt("pAction", 1, max, "行动期限", (v) => gameContract(st.w.signer).setActionWindow(v), "玩家每次要牌、停牌都要在这段时间内上链，否则判输。进行中的手牌也受影响，从下一个动作起适用。");
     return;
   }
   const L = G.DRAW_LIMITS;
@@ -1181,9 +1553,11 @@ function renderParams() {
   $("pTimeBtn").onclick = setTiming;
 }
 
-function setInt(id, min, max, label, fn) {
+// short: what a window too short to get a transaction in means for the players; asked about below G.SHORT_WINDOW.
+function setInt(id, min, max, label, fn, short = "") {
   const v = Number($(id).value);
   if (!Number.isInteger(v) || v < min || v > max) return toast(`${label}必须是 ${min}～${max} 的整数。`, true);
+  if (short && v < G.SHORT_WINDOW && !confirm(`${label}只有 ${v} 秒？${short}\n建议至少 ${G.SHORT_WINDOW} 秒。`)) return;
   act(`设置${label}`, () => fn(v));
 }
 
@@ -1211,13 +1585,13 @@ const DICE_KINDS = ["", "大", "小", "单", "双", "任一对子", "任一豹�
 const SUM_KIND = 9, SUM_OFFSET = 6;
 
 async function renderOdds() {
-  const g = gameContract();
+  const g = gameContract(), live = newest("odds");
   const x = (bps) => (Number(bps) / 10000).toString();
   let rows = []; // { label, cur, max, set(bps) }
   try {
     if (st.game.key === "coin") {
       const cur = await g.multiplierBps();
-      rows = [{ label: "猜中", cur, max: 100000, set: (v) => gameContract(st.w.signer).setMultiplierBps(v) }];
+      rows = [{ label: "猜中", cur, max: G.FAIR_BPS.coin[0], set: (v) => gameContract(st.w.signer).setMultiplierBps(v) }];
     } else if (st.game.key === "paigow") {
       const [cur, fair] = await Promise.all([g.multiplierBps(), g.fairMultiplierBps()]);
       rows = [{ label: "押闲赢", cur, max: Number(fair), set: (v) => gameContract(st.w.signer).setMultiplierBps(v) }];
@@ -1226,7 +1600,7 @@ async function renderOdds() {
       rows = [{ label: "玩家赢", cur, max: Number(fair), set: (v) => gameContract(st.w.signer).setMultiplierBps(v) }];
     } else if (st.game.key === "lucky") {
       const all = await g.getMultipliers();
-      rows = LUCKY_PICKS.map((label, i) => i && { label, cur: all[i], max: 100000, set: (v) => gameContract(st.w.signer).setMultiplierBps(i, v) }).filter(Boolean);
+      rows = LUCKY_PICKS.map((label, i) => i && { label, cur: all[i], max: G.FAIR_BPS.lucky[i], set: (v) => gameContract(st.w.signer).setMultiplierBps(i, v) }).filter(Boolean);
     } else if (st.game.key === "dice") {
       const all = await g.getMultipliers();
       const defs = [...DICE_KINDS.map((label, k) => k && { label, kind: k, number: 0, code: k }).filter(Boolean),
@@ -1234,11 +1608,21 @@ async function renderOdds() {
       const fair = await Promise.all(defs.map((d) => g.fairMultiplierBps(d.kind, d.number)));
       rows = defs.map((d, i) => ({ label: d.label, cur: all[d.code], max: Number(fair[i]), set: (v) => gameContract(st.w.signer).setMultiplierBps(d.kind, d.number, v) }));
     }
-  } catch (e) { $("odds").innerHTML = `<div class="banner err">读取赔率失败：${esc(G.errMsg(e))}</div>`; return; }
+  } catch (e) {
+    if (!live()) return;
+    $("odds").innerHTML = `<div class="banner err">读取赔率失败：${esc(G.errMsg(e))}</div>`;
+    $("oddsWarn").innerHTML = `<div class="banner warn">读不到目前的赔率，无法确认有没有超过公平赔率。</div>`;
+    return;
+  }
+  if (!live()) return;
   st.oddsRows = rows;
+  // Above the fair odds the players win in the long run (and at once where every outcome can be bet on).
+  const over = rows.filter((r) => Number(r.cur) > r.max);
+  $("oddsWarn").innerHTML = over.length ? `<div class="banner err"><b>赔率超过公平赔率，庄家会一直亏钱</b>：${over.map((r) => `${esc(r.label)} ${x(r.cur)} 倍（上限 ${x(r.max)}）`).join("、")}。
+    请马上暂停游戏，到「赔率」分页改回上限以内再恢复。</div>` : "";
   $("odds").innerHTML = `<p class="hint" style="margin-top:0">赔率是「赢的时候拿回押注的几倍」（含本金）。新赔率只影响之后的下注。${st.game.key === "dice" ? "骰宝每项的上限是公平赔率（庄家优势 0）。"
       : st.game.key === "paigow" ? "上限是公平赔率（庄家优势 0）。2 倍时庄家优势约 1.06%（平手与 0 点归庄）；1.965 倍约 2.79%、1.94 倍约 4.03%。"
-      : st.game.key === "zhajinhua" ? "上限是公平赔率（庄家优势 0）。默认 1.9466 倍，庄家优势约 2.78%；2 倍约 0.11%（全部来自平手归电脑）、1.9222 倍约 4%。新倍率只影响之后开的局。" : "上限 10 倍。"}</p>
+      : st.game.key === "zhajinhua" ? "上限是公平赔率（庄家优势 0）。默认 1.9466 倍，庄家优势约 2.78%；2 倍约 0.11%（全部来自平手归电脑）、1.9222 倍约 4%。新倍率只影响之后开的局。" : "上限是公平赔率（庄家优势 0），超过的话玩家长期一定赢。"}</p>
     <div class="oddsgrid">${rows.map((r, i) => `<label class="field">${esc(r.label)}（目前 ${x(r.cur)} 倍，上限 ${x(r.max)}）
       <span class="row" style="gap:6px;flex-wrap:nowrap"><input type="text" inputmode="decimal" data-odd="${i}" value="${x(r.cur)}"><button class="ghost" data-oddset="${i}">设置</button></span></label>`).join("")}</div>`;
 }
@@ -1247,7 +1631,7 @@ $("odds").onclick = (e) => {
   const r = st.oddsRows[Number(b.dataset.oddset)];
   const s = document.querySelector(`[data-odd="${b.dataset.oddset}"]`).value.trim();
   if (!/^\d+(\.\d{1,4})?$/.test(s)) return toast("赔率格式错误（最多 4 位小数）。", true);
-  const bps = Math.round(Number(s) * 10000);
+  const bps = Number(ethers.parseUnits(s, 4));
   if (bps <= 10000 || bps > r.max) return toast(`赔率必须大于 1 倍、不超过 ${r.max / 10000} 倍。`, true);
   act(`设置「${r.label}」赔率 ${s} 倍`, () => r.set(bps));
 };
@@ -1258,13 +1642,15 @@ const FRUIT_MODES = ["开火车", "幸运送灯", "小四喜", "大四喜", "大
 const pct = (x, d = 3) => (x * 100).toFixed(d).replace(/\.?0+$/, "") + "%";
 
 async function renderFruitOdds() {
-  const g = gameContract();
+  const g = gameContract(), live = newest("odds");
   try {
     const [cur, board] = await Promise.all([g.currentOddsId(), g.board()]);
     const o = await g.odds(cur);
+    if (!live()) return;
     st.fo = { cur: Number(cur), syms: [...board[0]].map(Number), mults: [...board[1]].map(Number),
       luck: Number(o.luckBps), normal: [...o.normal].map(Number), modes: [...o.modes].map(Number), rtp: [...o.rtpPpm] };
   } catch (e) {
+    if (!live()) return;
     $("odds").innerHTML = `<div class="banner err">读取概率表失败：${esc(G.errMsg(e))}${/currentOddsId|odds/.test(String(e?.message)) ? "（合约版本早于 v1.2.0，请先到「版本」分页升级）" : ""}</div>`;
     return;
   }
@@ -1338,8 +1724,10 @@ $("odds").addEventListener("click", async (e) => {
   if (st.game?.type !== "fruit") return;
   const id = e.target.id;
   if (id === "foDefault" || id === "foReset") {
+    const view = st.view;
     try {
       const o = id === "foDefault" ? await gameContract().odds(0) : await gameContract().odds(st.fo.cur);
+      if (st.view !== view) return;
       $("foLuck").value = Number(o.luckBps) / 100;
       document.querySelectorAll("[data-fn]").forEach((el, i) => { el.value = Number(o.normal[i]); });
       document.querySelectorAll("[data-fm]").forEach((el, i) => { el.value = Number(o.modes[i]); });
@@ -1399,15 +1787,15 @@ function parseAddresses(text) {
 }
 
 async function renderAccess() {
-  const i = st.info, pane = $("accessPane");
+  const i = st.info, pane = $("accessPane"), live = newest("access"), router = st.router;
   if (!i.access) {
     pane.innerHTML = `<div class="banner warn">已安装的版本还没有黑白名单功能，请先到「版本」分页升级。</div>`;
     return;
   }
   // Cached per router: re-read only after this page changed a list (submit clears it).
-  if (st.accessLists?.router !== st.router) {
-    try { st.accessLists = { router: st.router, ...(await loadAccessLists()) }; }
-    catch (e) { st.accessLists = null; toast("读取名单事件失败：" + G.errMsg(e), true); }
+  if (st.accessLists?.router !== router) {
+    try { const got = { router, ...(await loadAccessLists()) }; if (!live()) return; st.accessLists = got; }
+    catch (e) { if (!live()) return; st.accessLists = null; toast("读取名单事件失败：" + G.errMsg(e), true); }
   }
   const lists = st.accessLists;
   const { deny, allow } = i.access;
@@ -1455,11 +1843,12 @@ async function renderAccess() {
     setMode(deny, !allow, allow ? "关闭白名单" : "打开白名单");
   };
   const submit = async (list, addrs, listed) => {
+    const g = gameContract(st.w.signer); // every part goes to this game
     for (let k = 0; k < addrs.length; k += ACCESS_BATCH) {
       const chunk = addrs.slice(k, k + ACCESS_BATCH);
       const part = addrs.length > ACCESS_BATCH ? `（第 ${k / ACCESS_BATCH + 1} 笔）` : "";
       const ok = await act(`${listed ? "加入" : "移除"}${LIST_NAME[list]} ${chunk.length} 个地址${part}`,
-        () => { st.accessLists = null; return gameContract(st.w.signer).setAccessList(list, chunk, listed); });
+        () => { st.accessLists = null; return g.setAccessList(list, chunk, listed); });
       if (!ok) return;
     }
   };
@@ -1496,11 +1885,13 @@ function changelogHtml(list, installed) {
 }
 
 async function renderVersion() {
-  const i = st.info, g = st.game, cur = i.installed, latest = i.latest;
+  const i = st.info, g = st.game, cur = i.installed, latest = i.latest, live = newest("version");
   const all = await G.releasesOf(g);
+  if (!live()) return;
   let status = "";
   if (latest && (cur.version == null || G.cmpSemver(cur.version, latest.version) < 0)) {
     const between = await G.releasesBetween(g, cur.version, latest.version);
+    if (!live()) return;
     status = `<div class="banner info">可以从 <b>${esc(cur.label)}</b> 升级到 <b>v${esc(latest.version)}</b>。这次升级包含：</div>
       ${changelogHtml(between)}
       <button id="upgradeLatestBtn">升级到 v${esc(latest.version)}</button>`;
@@ -1542,7 +1933,7 @@ async function latestImplAddress(game, deployIfMissing) {
     ext = await G.findExtension(p, st.w.chainId, want.extension);
     if (!ext) {
       toast(`部署 v${want.version} 的 extension：请在钱包确认…`);
-      const erc = await G.sendAndWait(p, () => st.w.signer.sendTransaction({ data: bc.contracts[want.extension].bytecode }), () => toast("已送出，等待确认…"));
+      const erc = await G.sendAndWait(st.w, () => st.w.signer.sendTransaction({ data: bc.contracts[want.extension].bytecode }), () => toast("已送出，等待确认…"));
       ext = await G.deployedAddress(p, erc);
       if (!(await G.isBundled(p, ext, want.extension))) throw new Error("部署出来的 extension code 不符");
       G.lsSet(G.implKey(st.w.chainId, bc.contracts[want.extension].runtimeHash), ext);
@@ -1550,33 +1941,42 @@ async function latestImplAddress(game, deployIfMissing) {
   }
   const data = await G.implCreationData(game.impl, ext);
   toast(`部署 v${want.version} 合约：请在钱包确认…`);
-  const rc = await G.sendAndWait(p, () => st.w.signer.sendTransaction({ data }), () => toast("已送出，等待确认…"));
+  const rc = await G.sendAndWait(st.w, () => st.w.signer.sendTransaction({ data }), () => toast("已送出，等待确认…"));
   const addr = await G.deployedAddress(p, rc);
   if ((await G.implNameOf(p, addr)).name !== game.impl) throw new Error("部署出来的合约 code 不符");
   G.lsSet(k, addr);
   return addr;
 }
 
-async function upgradeToLatest() {
-  const i = st.info, latest = i.latest;
-  const between = await G.releasesBetween(st.game, i.installed.version, latest.version);
+const upgradeToLatest = () => once("upgrade:" + st.router, async () => {
+  const i = st.info, latest = i.latest, game = st.game, router = routerContract(st.w.signer), view = st.view; // this game, to the end
+  const between = await G.releasesBetween(game, i.installed.version, latest.version);
   const notes = between.map((r) => `v${r.version}：\n- ` + r.changes.join("\n- ")).join("\n\n");
-  let target = await latestImplAddress(st.game, false).catch(() => null);
-  const hasExt = !!(await G.loadBytecode()).contracts[st.game.impl]?.extension;
-  if (!confirm(`把 ${st.game.name} 从 ${i.installed.label} 升级到 v${latest.version}？\n\n${notes}\n\n` +
+  let target = await latestImplAddress(game, false).catch(() => null);
+  const hasExt = !!(await G.loadBytecode()).contracts[game.impl]?.extension;
+  if (st.view !== view) return;
+  if (!confirm(`把 ${game.name} 从 ${i.installed.label} 升级到 v${latest.version}？\n\n${notes}\n\n` +
     (target ? "会送出 1 笔交易（upgradeTo）。" : `这条链上还没有这一版的合约：会先部署它，再升级（${hasExt ? "最多 3" : "2"} 笔交易）。`))) return;
   if (st.busy) return toast("上一个操作还在处理中，请稍候。", true);
   try {
-    if (!target) { st.busy = true; try { target = await latestImplAddress(st.game, true); } finally { st.busy = false; } }
+    if (!target) { st.busy = true; try { target = await latestImplAddress(game, true); } finally { st.busy = false; } }
   } catch (e) { return toast("部署新版合约失败：" + G.errMsg(e), true); }
-  if (await act(`升级到 v${latest.version}`, () => routerContract(st.w.signer).upgradeTo(target))) st.logTokens = null;
-}
+  if (await act(`升级到 v${latest.version}`, () => router.upgradeTo(target))) afterUpgrade();
+});
+
+// The code behind the router is another one now: what the lookup said about it has to be found out again.
+function afterUpgrade() { st.logTokens = null; st.finder.refresh({ force: true }); }
 
 async function checkImpl() {
   const a = $("newImpl").value.trim();
   if (!ethers.isAddress(a)) return toast("地址格式不正确。", true);
-  const i = st.info, g = st.game, cur = i.installed;
+  const i = st.info, g = st.game, cur = i.installed, view = st.view;
   const d = await G.describeImpl(st.w.provider, a).catch(() => ({ empty: true }));
+  // What a contract says about itself proves nothing: only released code (bundled here, or an earlier
+  // release by its code hash) goes without a warning, whatever the version number.
+  const known = d.bundled || d.legacy || (await G.knownImpl(st.w.provider, a).catch(() => null))?.game.key === g.key;
+  if (st.view !== view) return;
+  const origin = known ? "" : "<br><b>合约 code 不是本页内附或以前发布过的版本，请确认来源。</b>来源不明的合约可以拿走全部庄家资金。";
   let level, html, changes = "", blocked = false;
   if (d.empty) { level = "err"; html = "这个地址没有合约 code。"; blocked = true; }
   else if (!d.game || d.game.key !== g.key) {
@@ -1593,16 +1993,17 @@ async function checkImpl() {
     const head = `${esc(g.name)}：<b>${esc(cur.label)}</b> → <b>v${esc(d.version)}</b>`;
     if (dir > 0) {
       level = d.bundled ? "ok" : "warn";
-      html = `${head}（升级）${d.bundled ? "，与本页内附版本相同。" : "。合约 code 不是本页内附的版本，请确认来源。"}`;
+      html = `${head}（升级）${d.bundled ? "，与本页内附版本相同" : ""}。`;
       changes = changelogHtml(await G.releasesBetween(g, cur.version, d.version));
     } else if (dir < 0) {
       level = "warn";
       html = `${head}（降版／回滚）${d.legacy ? "，这一版没有 version()" : ""}：下面这些版本的变更会被撤回。`;
       changes = changelogHtml(await G.releasesBetween(g, d.version, cur.version));
     } else {
-      level = d.bundled || i.implName ? "info" : "warn";
+      level = known ? "info" : "warn";
       html = `${head}：版本号相同${a.toLowerCase() === i.impl.toLowerCase() ? "，而且就是目前的合约" : "，但是另一份合约"}。`;
     }
+    html += origin;
   }
   st.pendingImpl = { address: a, level, label: d.version ? `v${d.version}` : d.label || "未知合约" };
   $("implCheck").innerHTML = `<div class="banner ${level}">${html}</div>${changes}${blocked ? "" : `<button class="danger" id="upgradeBtn">升级到这个合约</button>`}`;
@@ -1614,7 +2015,7 @@ async function upgradeToPending() {
   const warn = $("implCheck").querySelector(".banner").innerText;
   if (!confirm(`把 ${st.game.name} 从 ${st.info.installed.label} 升级到 ${t.label}？\n\n${warn}`)) return;
   if (t.level === "err" && prompt("这次升级很可能让游戏坏掉。确定要继续请输入 UPGRADE") !== "UPGRADE") return;
-  if (await act(`升级到 ${t.label}`, () => routerContract(st.w.signer).upgradeTo(ethers.getAddress(t.address)))) st.logTokens = null;
+  if (await act(`升级到 ${t.label}`, () => routerContract(st.w.signer).upgradeTo(ethers.getAddress(t.address)))) afterUpgrade();
 }
 
 // ===================== game pages (SPEC D22 §7.4.4) =====================
@@ -1631,6 +2032,7 @@ function showSite() {
   $("panel").classList.add("hidden"); $("gateCard").classList.add("hidden"); $("pickCard").classList.add("hidden");
   $("upAllCard").classList.add("hidden"); $("siteCard").classList.remove("hidden");
   setNav("site");
+  st.last = null;
   if (!st.site.loaded && st.site.base) loadSite(); else renderSite();
 }
 $("siteNav").onclick = () => showSite();
@@ -1763,6 +2165,7 @@ async function updateSite() {
 const upAllKey = () => `gameops_upall:${st.w.chainId}:${st.w.account.toLowerCase()}`;
 
 function showUpAll() {
+  st.last = null;
   $("panel").classList.add("hidden"); $("gateCard").classList.add("hidden"); $("pickCard").classList.add("hidden");
   $("siteCard").classList.add("hidden"); $("upAllCard").classList.remove("hidden");
   setNav("upall");
@@ -1871,7 +2274,7 @@ async function upgradeAll() {
       // Read again right before sending: a previous run (or another tab) may have done it already.
       const now = await G.describeImpl(st.w.provider, await new ethers.Contract(r.router, G.ROUTER_ABI, st.w.provider).implementation());
       if (now.version && G.cmpSemver(now.version, r.latest) >= 0) { say(`${label}：已是 v${now.version}，略过`); continue; }
-      await G.sendAndWait(st.w.provider, () => new ethers.Contract(r.router, G.ROUTER_ABI, st.w.signer).upgradeTo(targets[r.game.impl]),
+      await G.sendAndWait(st.w, () => new ethers.Contract(r.router, G.ROUTER_ABI, st.w.signer).upgradeTo(targets[r.game.impl]),
         () => toast(`${label}：已送出，等待确认…`));
       say(`${label}：${r.installed.label} → v${r.latest} 完成`);
       const follow = r.changes.flatMap((c) => c.changes).filter((c) => /补登/.test(c));

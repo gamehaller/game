@@ -104,6 +104,7 @@
       <ol class="steps" id="steps"></ol>
       <div class="row" style="margin-top:10px">
         <button id="resumeBtn" class="hidden">继续未完成的步骤</button>
+        <button id="resendBtn" class="danger hidden">确认没有做过，重新送出这一步</button>
         <button id="discardBtn" class="ghost hidden">放弃并重新设置</button>
       </div>
     </section>
@@ -139,7 +140,7 @@
 "use strict";
 const G = window.GameOps;
 const { ethers } = window;
-const { NATIVE, GAMES, esc, short } = G;
+const { NATIVE, GAMES, esc, short, sameAddr } = G;
 const $ = (id) => document.getElementById(id);
 const st = { w: null, factory: null, tokens: [], selected: new Set(["coin"]), gp: {}, durations: {}, job: null, running: false,
   gate: null,         // G.rpcGate
@@ -159,7 +160,18 @@ function toast(msg, isErr = false) {
 }
 const jobKey = () => `gameops_job:${st.w.chainId}:${st.w.account.toLowerCase()}`;
 const rpcEmptiedKey = () => `gameops_rpcemptied:${st.w.chainId}`;
-const saveJob = () => G.lsSet(jobKey(), st.job);
+// st.book: the saved job, and sending its transactions once (G.sendStore). What it says here:
+const JOB_WORDS = {
+  lost: "另一个分页接手了这次部署，或这一页停了太久，所以这里没有送出。",
+  cannotSave: "浏览器无法保存部署进度（可能是无痕模式或空间已满），没有继续。请换一个浏览器设置再试。",
+  otherRecord: "保存的部署进度和这个浏览器最后送出交易的那次部署不同，所以没有送出。请先到区块浏览器和钱包的交易纪录确认，再放弃并重新设置。",
+  unread: (hash, why) => `读不到交易 ${hash} 的内容，不能核对是不是这一步，所以没有继续。请稍后再按「继续」。（${why}）`,
+  readFailed: (why) => `读取链上纪录失败，不能确定这一步做过没有，所以没有送出。请稍后再按「继续」。（${why}）`,
+  cancelled: "上一次的交易已在钱包取消，没有完成。按「继续」会重新送出。",
+  other: (list) => `这次部署开始后，链上有这个钱包的另一笔纪录，但内容和这一步不同：${list}。不确定是不是这一步，所以没有送出。`,
+  tooEarly: "时间早于这次部署",
+};
+const savedJob = () => st.book.read(G.isJob);
 
 // ===================== connect =====================
 
@@ -167,7 +179,7 @@ async function connect() {
   try {
     const w = await G.connectWallet("gameops_wallet");
     if (!w) return toast("找不到钱包，请安装钱包扩充功能或在钱包 App 内打开本页。", true);
-    st.w = w;
+    st.w = w; st.book = G.sendStore(w, jobKey(), JOB_WORDS);
   } catch (e) { return toast(G.errMsg(e), true); }
   $("connectBtn").classList.add("hidden");
   $("acctPill").textContent = short(st.w.account); $("acctPill").classList.remove("hidden");
@@ -204,8 +216,9 @@ async function connect() {
   await findFactory();
   startFinder(); // in the background: nothing below waits for it
   await findImpls();
-  st.job = G.lsGet(jobKey(), null);
+  st.job = savedJob();
   if (st.job) renderJob();
+  st.ready = true; // before this, 部署 would not know of an unfinished job or of contracts already there
   renderPlan();
 }
 
@@ -566,20 +579,47 @@ function renderPlan() {
       <tr><td>钱包要确认</td><td>${steps.length} 笔交易${setupNote(steps)}</td></tr>
       <tr><td>庄家资金合计</td><td>${totals.map(([t, n]) => esc(G.fmt(n, t))).join("、") || "无"}，另需 gas</td></tr>
     </table>`;
-  $("deployBtn").disabled = busy || st.running;
+  $("deployBtn").disabled = busy || st.running || !st.ready;
 }
 
 // ===================== run =====================
 
-$("deployBtn").onclick = async () => {
+// One thing at a time: st.running is set before anything is awaited (a second click finds it, and
+// renderPlan() keeps the button off), then the lock keeps the other tabs of this browser out.
+async function exclusive(fn) {
+  if (st.running) return;
+  st.running = true; st.note = ""; renderJob(); renderPlan();
+  try { if ((await st.book.lock(fn)) === G.BUSY) toast("另一个分页正在部署，请到那个分页继续。那个分页已经关掉的话，请等 3 分钟再试。", true); }
+  catch (e) { toast(G.errMsg(e), true); }
+  finally { st.running = false; renderJob(); renderPlan(); }
+}
+// What is saved counts, not what this tab last saw. True when it is still the job shown here.
+function reread() {
+  const shown = st.job?.createdAt, j = savedJob();
+  st.job = j; renderJob();
+  return (j?.createdAt ?? null) === (shown ?? null);
+}
+
+$("deployBtn").onclick = () => {
+  if (st.running) return;
   const { errs, config } = buildConfig();
   if (errs.length) return toast(errs[0], true);
-  try { await checkBalances(config); } catch (e) { return toast(e.message, true); }
-  const impls = Object.fromEntries(GAMES.filter((g) => st.impls[g.key]).map((g) => [g.impl, st.impls[g.key]]));
-  st.job = { createdAt: Date.now(), state: "running", config, factory: st.factory?.address || null, steps: stepsFor(config, !st.factory), impls, routers: {} };
-  saveJob();
-  runJob();
+  const act = config.games.includes("blackjack") && config.durations.blackjack;
+  if (act && act < G.SHORT_WINDOW && !confirm(`二十一点的行动期限只有 ${act} 秒？玩家每次要牌、停牌都要在这段时间内上链，否则判输。建议至少 ${G.SHORT_WINDOW} 秒。`)) return;
+  return exclusive(async () => {
+    reread();
+    if (st.job && st.job.state !== "done") return toast("有未完成的部署，请先继续或放弃。", true);
+    await checkBalances(config);
+    const impls = Object.fromEntries(GAMES.filter((g) => st.impls[g.key]).map((g) => [g.impl, st.impls[g.key]]));
+    // from: nothing of this job can be in this block or before. skip: this wallet's games known by now (a
+    // node behind the others may give an older block).
+    const j = { v: 2, createdAt: Date.now(), state: "running", config, factory: st.factory?.address || null, steps: stepsFor(config, !st.factory), impls, routers: {},
+      from: await st.w.provider.getBlockNumber(), skip: knownRouters() };
+    await st.book.begin(j); st.job = j;
+    await runJob(j);
+  });
 };
+const knownRouters = () => [...new Set([...G.lsGet(`gameops_routers:${st.w.chainId}`, []).map((r) => r.router), ...(st.finder?.state.games || []).map((g) => g.router)].map((a) => String(a).toLowerCase()))];
 
 async function checkBalances(cfg) {
   for (const t of cfg.tokens) {
@@ -592,136 +632,255 @@ async function checkBalances(cfg) {
   }
 }
 
-$("resumeBtn").onclick = () => runJob();
-$("discardBtn").onclick = () => {
-  if (!confirm("放弃这次部署？已经上链的合约不会消失（已完成的游戏仍可在管理页找到），只是不再继续剩下的步骤。")) return;
-  st.job = null; G.lsSet(jobKey(), null);
-  renderJob(); renderPlan();
+const CHANGED = "部署进度已经在另一个分页改变，画面已更新，请再确认一次。";
+$("resumeBtn").onclick = () => exclusive(async () => {
+  if (!reread()) return toast(CHANGED, true);
+  if (st.job?.state === "running") await runJob(st.job);
+});
+// The operator looked and says that the step was not done. The chain is asked once more all the same.
+$("resendBtn").onclick = () => {
+  const s = st.job?.steps.find((x) => x.status !== "done");
+  if (st.running || !s?.ask) return;
+  if (!confirm(`重新送出「${s.label}」？\n\n请先到区块浏览器和钱包的交易纪录确认：上一次的交易没有成功，也不在等待中。它如果之后才成功，这一步会做两次（庄家资金也会付两次）。`)) return;
+  return exclusive(async () => {
+    if (!reread()) return toast(CHANGED, true);
+    const now = st.job.steps.find((x) => x.status !== "done");
+    if (now?.id !== s.id || !now.ask) return toast(CHANGED, true);
+    now.again = true; st.job.skip = [...(st.job.skip || []), ...(now.other || [])];
+    await runJob(st.job);
+  });
 };
-$("newJobBtn").onclick = () => { st.job = null; G.lsSet(jobKey(), null); renderJob(); renderPlan(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+// Giving up forgets what may still be under way, and the next deployment then makes a second game: asked inside
+// exclusive(), once the chain has said what it knows. A node that does not answer is no reason to refuse.
+$("discardBtn").onclick = () => exclusive(async () => {
+  if (!reread()) return toast(CHANGED, true);
+  const open = await openEnd(st.job);
+  if (!confirm("放弃这次部署？已经上链的合约不会消失（已完成的游戏仍可在管理页找到），只是不再继续剩下的步骤。" + (open ? "\n\n" + open : ""))) return;
+  await st.book.endClaims();
+  if (!st.book.owns()) { reread(); return toast(CHANGED, true); }
+  st.book.save(null); st.job = null;
+});
+// What to say about a transaction of the job whose outcome is not known; "" when there is none.
+async function openEnd(j) {
+  const twice = "现在放弃再重新部署，可能会有两个游戏、付两次庄家资金。建议先取消，";
+  if (j?.broken != null) return `保存的进度已损坏，不确定里面有没有已经送出的交易。${twice}到区块浏览器和钱包的交易纪录确认后再放弃。`;
+  const s = G.currentStep(j);
+  if (!s || !(s.tx || s.asked)) return "";
+  const state = await st.book.stateOf(s);
+  if (!state) return "";
+  return /^(factory|ext|impl)/.test(s.id) ? `${state}现在放弃再重新部署，这份合约可能会多部署一次（多付 gas）。` : `${state}${twice}按「继续」核对链上再决定。`;
+}
+$("newJobBtn").onclick = () => exclusive(async () => {
+  if (!reread()) return toast(CHANGED, true);
+  if (st.job && st.job.state !== "done") return;
+  await st.book.endClaims();
+  st.book.save(null); st.job = null; window.scrollTo({ top: 0, behavior: "smooth" });
+});
 
 function renderJob() {
   const j = st.job;
-  $("jobCard").classList.toggle("hidden", !j);
+  $("jobCard").classList.toggle("hidden", !j && !st.note);
   $("resultCard").classList.toggle("hidden", !j || j.state !== "done");
-  if (!j) return;
+  const note = st.note ? `<div class="banner err">${esc(st.note)}</div>` : "";
+  if (!j) {
+    $("steps").innerHTML = ""; $("jobBanner").innerHTML = note;
+    for (const id of ["resumeBtn", "resendBtn", "discardBtn"]) $(id).classList.add("hidden");
+    return;
+  }
+  if (j.broken != null) {
+    $("steps").innerHTML = "";
+    for (const id of ["resumeBtn", "resendBtn"]) $(id).classList.add("hidden");
+    $("discardBtn").classList.toggle("hidden", st.running);
+    $("jobBanner").innerHTML = `<div class="banner err"><b>保存的部署进度已损坏，不能继续</b>。里面可能有已经送出的部署或注资：请先把下面的内容拷贝保存，到区块浏览器和钱包的交易纪录确认，再按「放弃并重新设置」。</div>
+      <textarea readonly class="mono" style="min-height:90px">${esc(j.broken)}</textarea>`;
+    return;
+  }
   const icon = { todo: "·", sent: "…", done: "✓", failed: "✗" };
   $("steps").innerHTML = j.steps.map((s) => `<li><span class="st ${s.status === "done" ? "ok" : s.status === "failed" ? "err" : ""}">${icon[s.status]}</span>
     <span class="lbl">${esc(s.label)}${s.result ? `<div class="res mono">${esc(s.result)}</div>` : ""}${s.error ? `<div class="res err">${esc(s.error)}</div>` : ""}</span></li>`).join("");
   const unfinished = j.state !== "done";
   $("resumeBtn").classList.toggle("hidden", !unfinished || st.running);
   $("discardBtn").classList.toggle("hidden", !unfinished || st.running);
-  $("jobBanner").innerHTML = st.running ? `<div class="banner info">部署中：请逐笔在钱包确认，完成前不要关闭页面（关掉也没关系，重新打开会从中断处继续）。</div>`
+  $("resendBtn").classList.toggle("hidden", !unfinished || st.running || !j.steps.find((s) => s.status !== "done")?.ask);
+  $("jobBanner").innerHTML = st.running ? `<div class="banner info">部署中：请逐笔在钱包确认，完成前不要关闭页面（关掉的话，重新打开后按「继续」，会先核对链上再从中断处继续）。</div>`
     : unfinished ? `<div class="banner warn">有未完成的部署（${new Date(j.createdAt).toLocaleString()}）。可以从中断处继续。</div>` : "";
+  $("jobBanner").innerHTML += note;
   if (j.state === "done") renderResults();
 }
 
-async function runJob() {
-  if (st.running) return;
-  st.running = true; renderJob(); renderPlan();
-  const j = st.job;
+// Runs what is left of the job; only inside exclusive().
+async function runJob(j) {
   try {
+    await st.book.checkClaims(j);
+    await adoptOldJob(j);
     for (const s of j.steps) {
       if (s.status === "done") continue;
-      s.error = null;
+      s.error = null; s.ask = false;
       renderJob();
       await runStep(j, s);
-      s.status = "done"; saveJob(); renderJob();
+      s.status = "done"; s.again = false; st.book.save(j); renderJob();
     }
-    j.state = "done"; saveJob();
+    j.state = "done"; st.book.save(j);
     toast("部署完成");
     st.finder?.refresh();
   } catch (e) {
     const s = j.steps.find((x) => x.status !== "done");
-    if (s) { s.status = s.tx ? "sent" : "failed"; s.error = G.errMsg(e); }
-    saveJob();
-    toast(G.errMsg(e), true);
-  } finally {
-    st.running = false; renderJob(); renderPlan();
+    let msg = G.errMsg(e);
+    if (e.unsure) msg = `结果不确定：${msg}按「继续」会再核对一次链上；还是查不到的话，会问你要不要重新送出，不会自动重送。`;
+    if (s) { s.status = s.tx ? "sent" : "failed"; s.again = false; s.ask = !!e.ask; s.other = e.other || []; s.error = msg; }
+    if (e.lost || !st.book.owns()) { // what is saved is another page's now: show that. A hash only this page knows is said here
+      reread();
+      msg = "另一个分页接手了这次部署，或这一页停了太久，所以这里先停下来，画面已换成最新的进度。可以按「继续」核对后再往下做。";
+      if (s?.tx && !(st.book.saved || "").includes(s.tx)) msg += `这一页刚才送出了「${s.label}」的交易 ${s.tx}：先等它上链，再按「继续」核对，不要重新送出。`;
+      st.note = msg;
+    } else st.book.keep(j);
+    toast(msg, true);
   }
 }
 
-// A step whose tx was sent before a reload waits for that tx instead of sending again;
-// a tx the node no longer knows (dropped) is sent anew.
-async function txOrResume(s, send) {
-  const p = st.w.provider;
-  if (s.tx) {
-    const known = await p.getTransaction(s.tx).catch(() => null);
-    if (known) {
-      const rc = await p.waitForTransaction(s.tx, 1);
-      if (rc.status !== 1) { s.tx = null; throw new Error("交易失败（reverted）"); }
-      return rc;
-    }
-    s.tx = null;
-  }
-  s.status = "todo";
-  const rc = await G.sendAndWait(p, send, (h) => { s.tx = h; s.status = "sent"; saveJob(); renderJob(); });
-  return rc;
+// A job saved before the page kept `from` and `asked`: whether its current step was sent is not known
+// when there is no hash, and the chain cannot be searched for it (from where?).
+async function adoptOldJob(j) {
+  if (j.v === 2) return;
+  const s = j.steps.find((x) => x.status !== "done"), from = await st.w.provider.getBlockNumber();
+  if (s) { s.asked = true; s.old = true; }
+  Object.assign(j, { v: 2, from, old: true, skip: knownRouters() });
+  st.book.save(j);
 }
 
+// The GameDeployed log of this wallet's deployment through the job's factory in a receipt, or null.
+function deployedIn(j, rc) {
+  for (const l of rc.logs) {
+    if (!sameAddr(l.address, j.factory)) continue;
+    try { const e = FACTORY_IFACE.parseLog(l); if (e?.name === "GameDeployed" && sameAddr(e.args.owner, st.w.account)) return e; } catch {}
+  }
+  return null;
+}
+// For find() in sendOnce(). This job's game on the chain although the job does not know: the same call to the same factory since the
+// job began. All of it has to be the same (implementation, tokens, limits, house money).
+async function findGame(j, kind, want, need) {
+  const p = st.w.provider, other = [], taken = [...(j.skip || []), ...Object.values(j.routers).map((a) => a.toLowerCase())];
+  const { logs, to } = await G.logsSince(p, { address: j.factory, topics: FACTORY_IFACE.encodeFilterTopics("GameDeployed", [kind, null, st.w.account]) }, j.from + 1, need);
+  for (const l of logs) {
+    const { router } = FACTORY_IFACE.parseLog(l).args;
+    if (taken.includes(router.toLowerCase()) || taken.includes(l.transactionHash)) continue;
+    const [tx, rc] = await Promise.all([p.getTransaction(l.transactionHash), p.getTransactionReceipt(l.transactionHash)]);
+    if (!tx || !rc) throw new Error("节点查不到部署交易 " + l.transactionHash);
+    if (!st.book.notOurs(j, want, tx, rc.blockNumber).length) return { rc };
+    other.push(router);
+  }
+  return other.length ? { other, to } : { to };
+}
+// A contract this step may have created: known by the nonce of its transaction.
+async function findCreated(s, ok, need) {
+  if (s.nonce == null) return {};
+  const to = await G.headFrom(st.w.provider, need);
+  const address = ethers.getCreateAddress({ from: st.w.account, nonce: s.nonce });
+  return (await st.w.provider.getCode(address)) !== "0x" && (await ok(address)) ? { address } : { to };
+}
+// Saved jobs are only what this browser wrote down: who gets money or an allowance is checked again each time.
+async function checkFactory(j) {
+  const v = await G.verifyFactory(st.w.provider, j.factory);
+  if (!v.ok) throw new Error(`这次部署用的 GameFactory 没有通过验证，没有送出：${v.reason}`);
+}
+async function checkRouter(j, key) {
+  await checkFactory(j);
+  const p = st.w.provider, hash = j.steps.find((x) => x.id === "game:" + key)?.tx, want = await gameCall(j, key);
+  const [tx, rc] = hash ? await Promise.all([p.getTransaction(hash), p.getTransactionReceipt(hash)]) : [];
+  if (!tx || !rc) throw new Error("读不到建立这个游戏的交易，不能确认 router，所以没有送出。请稍后再按「继续」。");
+  const bad = st.book.notOurs(j, want, tx, rc.blockNumber);
+  if (bad.length) throw new Error(`保存的部署交易 ${hash} 和这次的设置不同（${bad.join("、")}），不能确认 router，所以没有授权也没有注资。请到区块浏览器确认；需要的话放弃这次部署，改在管理页注资。`);
+  if (!sameAddr(deployedIn(j, rc)?.args.router, j.routers[key])) throw new Error("保存的 router 不是这次部署建立的，没有送出。");
+}
+// The transaction that makes one game with all its settings and native house money.
+async function gameCall(j, key) {
+  const g = G.gameByKey(key), impl = j.impls[g.impl] || st.impls[key];
+  // Only the bundled release goes behind the router (the factory itself checks the game only).
+  if (!impl || (await G.implNameOf(st.w.provider, impl)).name !== g.impl) throw new Error(`${g.name} 的游戏合约不是本页内附的版本`);
+  j.impls[g.impl] = impl;
+  const calls = setupCalls(g, j.config);
+  return { to: j.factory, data: FACTORY_IFACE.encodeFunctionData("deploy", [g.kind, impl, calls.map((c) => [c.data, c.value])]), value: calls.reduce((x, c) => x + c.value, 0n) };
+}
+
+// admin.html pays into games as well, and has its own record of it: why this page may not give tokens to a game now, "" when nothing
+// speaks against it. That record is always dealt with first: admin.html looks for its outcome, sends it again or gives it up
+// whatever is saved here.
+function adminFunding(router) {
+  const book = G.sendStore(st.w, G.fundKey(st.w, router), {}), j = book.parse(book.raw(), G.isFund(st.w, router));
+  const first = "请先到管理页打开这个游戏，把那笔注资处理完（两边都有没完成的纪录时，也是先处理管理页），再回来按「继续」。";
+  if (j?.broken != null) return "管理页保存的这个游戏的注资纪录已损坏或读不到，不能确定有没有已经送出的注资，所以这里没有送出。" + first;
+  return j?.state === "open" ? "管理页有一笔这个游戏的注资还没有结果，所以这里没有送出。" + first : "";
+}
+const sendOnce = (j, s, how) => st.book.sendOnce(j, s, { ...how, onSent: renderJob });
 async function runStep(j, s) {
   const [kind, a, b] = s.id.split(":");
   const signer = st.w.signer, p = st.w.provider;
   const bc = (kind === "impl" || kind === "ext" || kind === "factory") ? await G.loadBytecode() : null;
+  const created = async (r) => r.address || G.deployedAddress(p, r.rc);
   if (kind === "ext") {
     j.exts = j.exts || {};
     if (j.exts[a]) { s.result = j.exts[a]; return; }
-    const found = await G.findExtension(p, st.w.chainId, a);
-    const addr = found || await G.deployedAddress(p, await txOrResume(s, () => signer.sendTransaction({ data: bc.contracts[a].bytecode })));
-    if (!(await G.isBundled(p, addr, a))) throw new Error(`部署出来的 ${a} code 不符`);
+    const isIt = (x) => G.isBundled(p, x, a);
+    const addr = (await G.findExtension(p, st.w.chainId, a)) || await created(await sendOnce(j, s, { find: (need) => findCreated(s, isIt, need), send: () => signer.sendTransaction({ data: bc.contracts[a].bytecode }) }));
+    if (!(await isIt(addr))) throw new Error(`部署出来的 ${a} code 不符`);
     j.exts[a] = addr; s.result = addr; st.exts[a] = addr;
     G.lsSet(G.implKey(st.w.chainId, bc.contracts[a].runtimeHash), addr);
   } else if (kind === "impl") {
     if (j.impls[a]) { s.result = j.impls[a]; return; }
+    const g = GAMES.find((x) => x.impl === a), isIt = (x) => G.isBundled(p, x, a);
     const ext = bc.contracts[a].extension;
     const extAddr = ext ? (j.exts?.[ext] || st.exts[ext] || await G.findExtension(p, st.w.chainId, ext)) : null;
     const data = await G.implCreationData(a, extAddr);
-    const addr = await G.deployedAddress(p, await txOrResume(s, () => signer.sendTransaction({ data })));
+    const addr = (await G.findImpl(p, st.w.chainId, g, [j.factory].filter(Boolean))) || await created(await sendOnce(j, s, { find: (need) => findCreated(s, isIt, need), send: () => signer.sendTransaction({ data }) }));
     const got = await G.implNameOf(p, addr);
     if (got.name !== a) throw new Error(`部署出来的 ${a} code 不符`);
     j.impls[a] = addr; s.result = addr;
-    const g = GAMES.find((x) => x.impl === a);
     G.lsSet(G.implKey(st.w.chainId, bc.contracts[a].runtimeHash), addr);
     st.impls[g.key] = addr;
   } else if (kind === "factory") {
-    const addr = await G.deployedAddress(p, await txOrResume(s, () => signer.sendTransaction({ data: bc.contracts.GameFactory.bytecode })));
+    const isIt = async (x) => (await G.verifyFactory(p, x)).ok;
+    const addr = await created(await sendOnce(j, s, { find: (need) => findCreated(s, isIt, need), send: () => signer.sendTransaction({ data: bc.contracts.GameFactory.bytecode }) }));
     const v = await G.verifyFactory(p, addr);
     if (!v.ok) throw new Error("新部署的 factory 验证失败：" + v.reason);
     j.factory = addr; s.result = addr;
     useFactory(addr);
   } else if (kind === "game") {
     const g = G.gameByKey(a);
-    // Only the bundled release goes behind the router (the factory itself checks the game only).
-    const impl = j.impls[g.impl] || st.impls[g.key];
-    if (!impl || (await G.implNameOf(p, impl)).name !== g.impl) throw new Error(`${g.name} 的游戏合约不是本页内附的版本`);
-    const calls = setupCalls(g, j.config);
-    const value = calls.reduce((x, c) => x + c.value, 0n);
-    const f = new ethers.Contract(j.factory, G.FACTORY_ABI, signer);
-    const rc = await txOrResume(s, () => f.deploy(g.kind, impl, calls.map((c) => [c.data, c.value]), { value }));
-    const ev = rc.logs.map((l) => { try { return l.address.toLowerCase() === j.factory.toLowerCase() ? FACTORY_IFACE.parseLog(l) : null; } catch { return null; } }).find((x) => x?.name === "GameDeployed");
+    await checkFactory(j);
+    const want = await gameCall(j, a);
+    const { rc } = await sendOnce(j, s, { want, find: (need) => findGame(j, g.kind, want, need) });
+    const ev = deployedIn(j, rc);
     if (!ev) throw new Error("找不到 GameDeployed 事件");
     j.routers[a] = ev.args.router; s.result = ev.args.router;
-    rememberRouter(a, ev.args.router, rc.blockNumber, rc.hash);
+    rememberRouter(j, a, ev.args.router, rc.blockNumber, rc.hash);
   } else if (kind === "approve") {
     const t = j.config.tokens.find((t) => t.address === b);
     const erc = new ethers.Contract(b, G.ERC20_ABI, signer);
     const router = j.routers[a];
     const fund = fundOf(j.config, a, t);
-    if ((await erc.allowance(st.w.account, router)) >= fund) { s.result = "已有足够授权"; return; }
-    await txOrResume(s, () => erc.approve(router, fund));
+    await checkRouter(j, a);
+    const enough = async () => (await erc.allowance(st.w.account, router)) >= fund;
+    if (await enough()) { s.result = "已有足够授权"; return; }
+    // The operator may change the amount in the wallet: what counts is the allowance itself.
+    await sendOnce(j, s, { find: async () => ({}), send: () => erc.approve(router, fund), hold: () => adminFunding(router) });
+    if (!(await enough())) {
+      Object.assign(s, { tx: null, asked: false, nonce: null, sig: null, first: null });
+      throw new Error("授权的交易已经完成，但读到的授权额度还不够这次注资，所以没有继续。按「继续」会再读一次，不够才重新授权。");
+    }
   } else if (kind === "fund") {
-    const t = j.config.tokens.find((t) => t.address === b);
-    const game = new ethers.Contract(j.routers[a], G.COMMON_ABI, signer);
-    const rc = await txOrResume(s, () => game.fundHouse(b, fundOf(j.config, a, t)));
+    const t = j.config.tokens.find((t) => t.address === b), amount = fundOf(j.config, a, t);
+    await checkRouter(j, a);
+    const want = { to: j.routers[a], data: SETUP_IFACE.encodeFunctionData("fundHouse", [b, amount]), value: 0n };
+    const { rc } = await sendOnce(j, s, { want, find: (need) => st.book.findDeposit(j, j.routers[a], b, want, need), hold: () => adminFunding(j.routers[a]) });
     s.result = "tx " + rc.hash;
   }
 }
 
 // Read by G.gameFinder (all three pages). tx: where its GameDeployed log is.
-function rememberRouter(key, router, block, tx) {
+function rememberRouter(j, key, router, block, tx) {
   const k = `gameops_routers:${st.w.chainId}`;
   const list = G.lsGet(k, []).filter((r) => r.router.toLowerCase() !== router.toLowerCase());
-  list.unshift({ key, router, owner: st.w.account, block, tx, tokens: st.job.config.tokens.map((t) => t.address), at: Date.now() });
+  list.unshift({ key, router, owner: st.w.account, block, tx, tokens: j.config.tokens.map((t) => t.address), at: Date.now() });
   G.lsSet(k, list.slice(0, 500)); // shared by every wallet used in this browser
 }
 

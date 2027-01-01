@@ -105,9 +105,10 @@ contract GameFactoryV2Test is Test {
         // in its next minor: v1.1.0, the fruit machine v1.3.0 after its game balance in v1.1.0
         // and adjustable odds in v1.2.0; then the token list of SPEC D19: v1.2.0, fruit v1.4.0;
         // then lucky number, sic bo and the fruit machine split into impl + extension, SPEC D20;
-        // then the house rake of SPEC D21 in every game).
+        // then the house rake of SPEC D21 in every game). Guess coin and lucky number have a patch
+        // release since: setMultiplierBps capped at fair odds (SPEC §3.9).
         uint16[10] memory minors = [uint16(3), 3, 3, 4, 4, 3, 3, 6, 3, 3];
-        uint16[10] memory patches = [uint16(0), 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        uint16[10] memory patches = [uint16(0), 0, 1, 1, 0, 0, 0, 0, 0, 0];
         for (uint256 i = 0; i < impls.length; i++) {
             (bytes32 game, uint16 major, uint16 minor, uint16 patch) =
                 IGameVersion(impls[i]).version();

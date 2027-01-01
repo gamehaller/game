@@ -27,6 +27,7 @@
   const BATTLE_LIMITS = { maxRevealWindow: 600, maxJoinWindow: 7 * 86400, maxPlayerActiveRounds: 100 };
   const DRAW_LIMITS = { maxRoundDuration: 86400, maxBetCutoff: 60 };
   const BLACKJACK_LIMITS = { maxActionWindow: 600 };
+  const SHORT_WINDOW = 30; // seconds: a reveal or action window below this is asked about (players may never get in in time)
 
   // rpc: default for the generated config.json (the game wallet sends through it); the pages
   // themselves talk to the chain through the wallet. rpcs: well-known free public RPCs offered as
@@ -315,6 +316,9 @@
     ["LuckyNumberV2Ext", "", 15242, [[15199, 32]], "0x17d322998e14d4b68fd87da4c862f048d301dd9142d1f473f0f641874e37622e", "b9b615d"],
     ["SicBoV2Ext", "", 16490, [[16447, 32]], "0x4e4badafdd8666a5f0c973ff63b08af2b26126574b0fdd17a59e95080f9aeb7b", "b9b615d"],
     ["FruitMachineV2Ext", "", 17539, [[17496, 32]], "0x1c617267344f6f3947dc023024cc884f417bed4677e2118b44ad105d9c974e34", "b9b615d"],
+    ["GuessCoinV2Impl", "1.3.1", 20900, [[20857, 32]], "0x2c884a2a4d58229a52f9676c66b64a11ca7cf95f4d1220aa9af45de93506514b", "b1a4f6f"],
+    ["LuckyNumberV2Impl", "1.4.1", 12524, [[441, 32], [721, 32], [12481, 32]], "0x6be4c627b8b859c1abf574bcca6314245427ac27ec8735b80716c6de84408746", "b1a4f6f", "0x487f5a7f42047bae4df7958f73a9e6783fb74d5ec0b165abf30e4ea409dab2f1"],
+    ["LuckyNumberV2Ext", "", 15421, [[15378, 32]], "0x487f5a7f42047bae4df7958f73a9e6783fb74d5ec0b165abf30e4ea409dab2f1", "b1a4f6f"],
   ];
   const HISTORY = "0x0000F90827F1C53a10cb7A02335B175320002935"; // EIP-2935
 
@@ -524,7 +528,8 @@
 
   // ---------- small helpers ----------
   const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
-  const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  // Whether it was written: a caller that must not lose what it saves (deploy.html's job) checks it.
+  const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const short = (a) => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "");
   const gameByKey = (k) => GAMES.find((g) => g.key === k);
@@ -536,7 +541,7 @@
   const nativeSymbol = (chainId) => lsGet(`gameops_display:${Number(chainId)}`, {})?.nativeSymbol || CHAINS[chainId]?.symbol || metas.get(Number(chainId))?.symbol || "原生币";
 
   function errMsg(e) {
-    if (e?.code === "ACTION_REJECTED" || e?.code === 4001 || e?.info?.error?.code === 4001) return "已在钱包取消。";
+    if (isRefused(e)) return "已在钱包取消。";
     console.warn("errMsg", e); // the whole error (ethers keeps the wallet's reply in e.info / e.error) for ?debug=1
     let rev = e?.revert;
     if (!rev) {
@@ -717,6 +722,13 @@
 
   // ---------- versions (SPEC §5.3) ----------
   const gameById = (id) => GAMES.find((g) => g.id === id);
+  // ---------- fair odds ----------
+  // Highest multiplier (basis points, stake included) that leaves the house no worse than even: 1 / chance to
+  // win. The others have fairMultiplierBps for it; of these two games only guess coin 1.3.1 and lucky number 1.4.1 on
+  // do, contracts before that have no such function.
+  // Guess coin: 1 of 2. Lucky number, by Pick: a number wins on 1 of 10, violet on 2, all others on 5.
+  const FAIR_BPS = { coin: [20000], lucky: [null, ...Array(10).fill(100000), 20000, 20000, 50000, 20000, 20000, 20000, 20000] };
+
   const GAME_BY_HASH = Object.fromEntries(GAMES.map((g) => [ethers.id("game." + g.id), g]));
   function cmpSemver(a, b) {
     const x = a.split(".").map(Number), y = b.split(".").map(Number);
@@ -804,11 +816,11 @@
     tokenCache.set(k, t);
     return t;
   }
-  const fmt = (v, t) => {
-    const s = ethers.formatUnits(v, t.decimals);
-    return (s.endsWith(".0") ? s.slice(0, -2) : s) + " " + t.symbol;
-  };
+  // decimals null: they could not be read. The amount is then shown as the chain has it, never as if there were 18.
+  const units = (v, t) => { if (t.decimals == null) return String(v); const s = ethers.formatUnits(v, t.decimals); return s.endsWith(".0") ? s.slice(0, -2) : s; };
+  const fmt = (v, t) => (t.decimals == null ? `${v} 最小单位（${t.symbol}）` : `${units(v, t)} ${t.symbol}`);
   function parseAmount(str, decimals, what) {
+    if (decimals == null) throw new Error(`读不到这个代币的小数位，不能换算${what}`);
     const s = String(str ?? "").trim();
     if (!s) return 0n;
     if (!/^\d+(\.\d+)?$/.test(s)) throw new Error(`${what}格式错误：${s}`);
@@ -850,11 +862,18 @@
     const eth = await pickWallet(lsKey);
     if (!eth) return null;
     await eth.request({ method: "eth_requestAccounts" });
-    const provider = new ethers.BrowserProvider(eth, "any");
+    const w = { eth, sent: new Map() };
+    // w.gate: what the page makes sure of last. Here, not before sendTransaction(): ethers waits a few times on
+    // the way to the wallet, and a page may be put to sleep at each. It throws when nothing may be sent.
+    const provider = new ethers.BrowserProvider({ request: async (x) => {
+      if (x.method === "eth_sendTransaction" && w.gate) { try { await w.gate(); } catch (e) { w.held = e; throw e; } }
+      return eth.request(x);
+    } }, "any");
     const signer = await provider.getSigner();
     const account = await signer.getAddress();
     const chainId = Number((await provider.getNetwork()).chainId);
-    const w = { eth, provider, signer, account, chainId };
+    Object.assign(w, { provider, signer, account, chainId });
+    guardSender(w);
     const changed = () => { w.stale = true; location.reload(); }; // stale: a lookup still running must not write (gameFinder)
     eth.on?.("accountsChanged", changed);
     eth.on?.("chainChanged", changed);
@@ -865,14 +884,427 @@
     return (await provider.getCode(HISTORY)) !== "0x" ? 8191 : 256;
   }
 
-  // Sends a tx built by fn() and waits for one confirmation; onSent(hash) runs as soon as
-  // the wallet returns the hash (callers persist it so a reload can resume).
-  async function sendAndWait(provider, fn, onSent) {
-    const tx = await fn();
-    onSent?.(tx.hash);
-    const rc = await provider.waitForTransaction(tx.hash, 1);
-    if (!rc || rc.status !== 1) throw Object.assign(new Error("交易失败（reverted）"), { receipt: rc });
-    return rc;
+  // ---------- sending ----------
+  // Every transaction of these pages goes through w.signer.sendTransaction. Here it
+  //   - asks the wallet itself which chain it is on, again right before sending, and names the chain in the
+  //     transaction, so a wallet that moved to another chain cannot send it there;
+  //   - returns as soon as the wallet gives the hash. ethers' own waits until the node knows the
+  //     transaction; a page closed meanwhile would not have the hash.
+  // Errors have notSent: true when the wallet certainly sent nothing.
+  const txSig = (t) => ethers.id([t.to || "", t.data || "0x", BigInt(t.value || 0)].join("|").toLowerCase());
+  function guardSender(w) {
+    const { signer, provider, eth, account, chainId } = w;
+    const sameChain = async () => {
+      const now = Number(await eth.request({ method: "eth_chainId" }));
+      if (w.stale || now !== chainId) throw new Error(`钱包现在连的是 chain ${now}，这一页打开时是 chain ${chainId}，没有送出。请把钱包切换回来，或重新整理页面。`);
+    };
+    signer.sendTransaction = async (tx) => {
+      let req, block;
+      try {
+        await sameChain();
+        req = { ...tx, from: account, chainId };
+        [block, req.gasLimit] = await Promise.all([provider.getBlockNumber(), provider.estimateGas(req)]);
+        await sameChain();
+      } catch (e) { throw notSent(e); }
+      let hash;
+      w.held = null;
+      try { hash = await signer.sendUncheckedTransaction(req); }
+      catch (e) { if (w.held) throw notSent(w.held); throw isRefused(e) || e?.code === "INSUFFICIENT_FUNDS" ? notSent(e) : e; }
+      if (!isHash(hash)) throw new Error("钱包没有回传交易 hash，不确定有没有送出。请先到区块浏览器或钱包的纪录确认，再决定要不要重做。");
+      w.sent.set(hash, { sig: txSig(req), block });
+      return { hash, from: account, to: req.to ?? null, data: req.data || "0x", value: BigInt(req.value || 0), chainId: BigInt(chainId) };
+    };
+  }
+  const isRefused = (e) => e?.code === "ACTION_REJECTED" || e?.code === 4001 || e?.info?.error?.code === 4001;
+  const notSent = (e) => { try { e.notSent = true; return e; } catch { return Object.assign(new Error(errMsg(e)), { notSent: true }); } };
+  // The chain has decided: this transaction failed, or can never be mined any more.
+  const settled = (msg, more) => Object.assign(new Error(msg), { settled: true, ...more });
+
+  // What became of a transaction the node does not show: a wallet that speeds one up or cancels it sends
+  // another with the same nonce. { rc } when that one does the same thing (or it was mined itself),
+  // { cancelled } when it does something else, { unsure } when the nonce is used up and the node cannot show by
+  // which transaction, null when nothing is known yet. Reads that fail throw, but for those of the past: many
+  // nodes keep the state of the newest blocks only. scan: what earlier calls about it found out (used: the nonce is
+  // used up).
+  const NEAR_BLOCKS = 300; // as many are read one by one; the block among more is found by the account's nonce
+  async function replacementOf(w, hash, { nonce, sig, block }, scan = {}) {
+    const p = w.provider, used = async (at) => (await p.getTransactionCount(w.account, at)) > nonce;
+    if (!(await used("latest"))) {
+      // Asked about one block by its number: whichever node answers, the nonce was still free then.
+      const at = await p.getBlockNumber();
+      if (!(await used(at).catch(() => true))) scan.free = at;
+      return null;
+    }
+    scan.used = true;
+    const own = await p.getTransactionReceipt(hash);
+    if (own) return { rc: own };
+    const last = await headFrom(p), from = scan.next ?? Math.max(0, block, scan.free || 0);
+    // What the transaction with this nonce in block n did; false: none there.
+    const look = async (n) => {
+      const b = await p.getBlock(n, true);
+      if (!b) return null; // the node is behind
+      const t = b.prefetchedTransactions.find((x) => same(x.from, w.account) && x.nonce === nonce);
+      if (!t) return false;
+      if (t.hash !== hash && txSig(t) !== sig) return { cancelled: true, hash: t.hash };
+      const rc = await p.getTransactionReceipt(t.hash);
+      return rc ? { rc } : null;
+    };
+    if (last - from > NEAR_BLOCKS) {
+      const n = await firstBlock(used, Math.max(0, from - 1), last).catch(() => null), hit = n != null && (await look(n));
+      if (hit) return hit;
+    }
+    for (let n = from; n <= last; n++) {
+      if ((scan.read = (scan.read || 0) + 1) > NEAR_BLOCKS) return { unsure: true };
+      const hit = await look(n);
+      if (hit !== false) return hit;
+      scan.next = n + 1;
+    }
+    return null;
+  }
+  // The first block after lo, up to hi, in which is(block) holds; null when it holds at lo or not at hi.
+  async function firstBlock(is, lo, hi) {
+    if ((await is(lo)) || !(await is(hi))) return null;
+    while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); if (await is(mid)) hi = mid; else lo = mid; }
+    return hi;
+  }
+
+  // Waits for a sent transaction, or for the one that replaced it. known: { sig, block, nonce } as far as it
+  // is known; onSeen(nonce) once the node shows the transaction. Returns the receipt (its hash may be another
+  // one). Errors: settled (failed on the chain, or cancelled), else unsure: the outcome is not known. As long as the
+  // node shows the transaction waiting, or another one with its nonce, this waits as well; nowhere to be seen for
+  // UNSEEN_MS, whether it was before or not, ends it: a node may drop a transaction for good.
+  const UNSEEN_MS = 180e3;
+  async function waitTx(w, hash, known = {}, onSeen) {
+    const p = w.provider, k = { sig: null, block: 0, nonce: null, ...known }, scan = {};
+    const lost = (why) => Object.assign(new Error(`交易 ${hash} 已送出，但查不到结果（${why}）。请先到区块浏览器确认，再决定要不要重做。`), { unsure: true });
+    let seen = k.nonce != null, last = Date.now(), fails = 0, unsure = 0;
+    for (let n = 0; ; n++) {
+      let rc = null;
+      try {
+        rc = await p.getTransactionReceipt(hash);
+        if (!rc) {
+          const t = await p.getTransaction(hash);
+          // A transaction from another account (a smart wallet's bundler) says nothing about our nonce.
+          if (t && !seen) { seen = true; if (same(t.from, w.account)) { k.nonce = t.nonce; k.sig = txSig(t); onSeen?.({ nonce: k.nonce, sig: k.sig }); } }
+          if (t && t.blockNumber == null && !scan.used) last = Date.now();
+        }
+        if (!rc && k.nonce != null && k.sig) {
+          const r = await replacementOf(w, hash, k, scan);
+          if (r?.cancelled) throw settled(`交易已在钱包取消（被 ${r.hash} 取代）`);
+          rc = r?.rc || null;
+          if (r?.unsure && ++unsure >= 3) throw Object.assign(lost("同一个 nonce 已经被用掉，但节点查不到是哪一笔交易，分不出是加速成功还是取消"), { final: true });
+          if (!rc && !scan.used && Date.now() - last > UNSEEN_MS / 2 && (await p.getTransactionCount(w.account, "pending")) > k.nonce) last = Date.now();
+        }
+        fails = 0;
+      } catch (e) {
+        if (e.settled || e.final) throw e;
+        if (++fails >= 5) throw lost(errMsg(e));
+      }
+      if (rc) {
+        if (rc.status === 0) throw settled("交易失败（reverted）", { receipt: rc });
+        if (rc.status !== 1) throw lost("节点没有说这笔交易成功还是失败");
+        return rc;
+      }
+      if (Date.now() - last > UNSEEN_MS) throw lost(scan.used ? "同一个 nonce 已经被用掉，但节点查不到是哪一笔交易，分不出是加速成功还是取消" : seen ? "节点先前有这笔交易，现在查不到了，可能已经被丢弃" : "节点一直没有这笔交易");
+      await new Promise((r) => setTimeout(r, Math.min(3000, 250 + n * 150)));
+    }
+  }
+
+  // Sends the transaction fn() makes with w.signer and waits for one confirmation; onSent(hash, { sig, block })
+  // runs as soon as the wallet returns the hash (callers persist it so a reload can resume).
+  async function sendAndWait(w, fn, onSent, onSeen) {
+    const { hash } = await fn(), known = w.sent.get(hash) || {};
+    onSent?.(hash, known);
+    return waitTx(w, hash, known, onSeen);
+  }
+
+  // Logs matching filter from a block to the chain's end, in smaller pieces where the node refuses large ones:
+  // { logs, to }, `to` the last block searched. Throws when any piece cannot be read, when it would take too
+  // many questions, or when the node has not got to block `need` yet: "could not look" must not pass for
+  // "nothing there".
+  const LOG_REQUESTS = 300;
+  async function logsSince(provider, filter, from, need = 0) {
+    // send(), not getBlockNumber() and getLogs(): ethers answers those again from memory for a moment
+    const to = await headFrom(provider, need), logs = [], hex = ethers.toQuantity;
+    let step = 10000, asked = 0, refused = "";
+    for (let a = from; a <= to;) {
+      if (asked + Math.ceil((to - a + 1) / step) > LOG_REQUESTS) throw new Error(`还有 ${to - a + 1} 个区块要查，节点限制每次能查的区块数，缩到每次 ${step} 个要问太多次。请在钱包换一个限制较宽的 RPC 节点${refused}`);
+      const b = Math.min(to, a + step - 1);
+      asked++;
+      try { logs.push(...await provider.send("eth_getLogs", [{ ...filter, fromBlock: hex(a), toBlock: hex(b) }])); a = b + 1; }
+      catch (e) {
+        refused = `。节点的回应：${e?.error?.message || e?.info?.error?.message || errMsg(e)}`; // ethers' own message says nothing about the limit
+        if (b === a) throw new Error(`节点拒绝查询事件，一次只查 1 个区块也不行${refused}`);
+        step = Math.max(1, Math.floor((b - a + 1) / 4));
+      }
+    }
+    return { logs, to };
+  }
+  // The node's newest block. Throws when it is older than `need`: what was looked for may be in blocks it has not got.
+  async function headFrom(provider, need = 0) {
+    const answer = await provider.send("eth_blockNumber", []), head = Number(answer);
+    if (!/^(0x[0-9a-f]+|\d+)$/i.test(String(answer)) || !Number.isSafeInteger(head)) throw new Error("节点没有回传最新区块");
+    if (!(head >= need)) throw new Error(`节点的最新区块是 ${head}，要到 ${need} 以后才查得出来，所以这次还没有查。节点可能落后，请等一下再试`);
+    return head;
+  }
+
+  // ---------- sending once: a saved record, one tab at a time ----------
+  // deploy.html's job and admin.html's deposits. What is about to be sent is written to localStorage (`key`) before the
+  // wallet is asked, so that a page opened later knows of it; whatever cannot be told about it stops, and is not
+  // counted as "not sent". The record j has: createdAt (which one it is), steps ([{ id, status, tx, asked, ... }], one
+  // after the other), from (nothing of it is in this block or before), skip (hashes known to be something else), seq, head.
+  // words: what the page calls all this, whole sentences (deploy.html, admin.html).
+  const BUSY = {}, sameAddr = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+  const LEASE_MS = 180e3, LEASE_OWN_MS = 150e3; // timers of a tab in the background run once a minute
+  const ANSWER_MS = 5000;
+  const HOUSE_IFACE = new ethers.Interface(["function fundHouse(address token, uint256 amount) payable", "event HouseFunded(address indexed from, address indexed token, uint256 amount)"]);
+  const locksMissing = () => !navigator.locks?.request;
+  // What the promise gives, or an error when it takes longer than ms: a node may never answer.
+  const inTime = (promise, ms) => { let t; return Promise.race([promise, new Promise((_, no) => { t = setTimeout(() => no(new Error("timeout")), ms); })]).finally(() => clearTimeout(t)); };
+  // deploy.html's saved job. null: it writes that itself when one is given up or a new one is begun.
+  function isJob(j) {
+    const obj = (x) => !!x && typeof x === "object" && !Array.isArray(x), all = (l, f) => Array.isArray(l) && l.every(f);
+    return j === null || (obj(j) && ["running", "done"].includes(j.state) && all(j.steps, (s) => obj(s) && typeof s.id === "string") && j.steps.length > 0 && obj(j.impls) && (j.v !== 2 || Number.isSafeInteger(j.from))
+      && obj(j.routers) && Object.entries(j.routers).every(([k, a]) => gameByKey(k) && ethers.isAddress(a))
+      && obj(j.config) && all(j.config.games, (k) => !!gameByKey(k)) && all(j.config.tokens, (t) => obj(t) && ethers.isAddress(t.address)));
+  }
+  const currentStep = (j) => j?.steps?.find((x) => x.status !== "done");
+  // admin.html's saved deposit into one game (deploy.html looks at it before it pays in).
+  const fundKey = (w, router) => `gameops_fund:${w.chainId}:${w.account}:${router}`.toLowerCase();
+  const isFund = (w, router) => (j) => {
+    const obj = (x) => !!x && typeof x === "object" && !Array.isArray(x), int = (x) => Number.isSafeInteger(x) && x >= 0, maybe = (x, f) => x == null || f(x);
+    const hash = (x) => ethers.isHexString(x, 32), hashes = (l) => Array.isArray(l) && l.every(hash);
+    const paid = (x) => obj(x.token) && ethers.isAddress(x.token.address) && typeof x.token.symbol === "string" && int(x.token.decimals) && /^[1-9]\d*$/.test(x.amount);
+    if (!obj(j) || j.v !== 1 || j.chainId !== w.chainId || !sameAddr(j.account, w.account) || !sameAddr(j.router, router) || !hashes(j.skip)) return false;
+    if (!maybe(j.last, (x) => obj(x) && paid(x) && hash(x.tx) && int(x.at))) return false;
+    return j.state === "idle" || (j.state === "open" && paid(j) && int(j.createdAt) && int(j.from) && maybe(j.seq, int) && maybe(j.head, int)
+      && Array.isArray(j.steps) && j.steps.length > 0 && !!currentStep(j) && j.steps.every((s) => obj(s) && ["approve", "fund"].includes(s.id) && maybe(s.tx, hash) && maybe(s.nonce, int) && maybe(s.first, int) && maybe(s.block, int) && maybe(s.sig, hash)));
+  };
+
+  function sendStore(w, key, words) {
+    const s = { key, saved: null, holds: null };
+    const raw = () => { try { return localStorage.getItem(key); } catch { return undefined; } }; // undefined: it cannot be read, which is not "nothing saved" (null)
+    // The record is this page's to write, and its next transaction this page's to send, only while it is still what this
+    // page read or wrote last (saved) and the lease, where there is one, is still its own. Asked again after every wait.
+    const owns = () => { const text = raw(); return (!s.holds || s.holds()) && text !== undefined && text === s.saved; };
+    const lost = () => Object.assign(new Error(words.lost), { lost: true });
+    const keep = (j) => { if (!owns()) throw lost(); const ok = lsSet(key, j); if (ok) s.saved = raw(); return ok; };
+    // It is what a page opened later goes by: when it cannot be written, nothing may be sent.
+    const save = (j) => { if (!keep(j)) throw new Error(words.cannotSave); };
+    // null: nothing saved. What is not valid, or cannot be read, is kept as { broken: the text }: it may be all that is left of a
+    // transaction under way, so only the operator gives it up.
+    // read() makes it this page's own, only inside lock(); parse() is for showing it.
+    const read = (valid) => parse(s.saved = raw(), valid);
+    const parse = (text, valid) => {
+      let j;
+      if (text === null) return null;
+      if (text === undefined) text = "浏览器现在读不到保存的内容。请检查浏览器的网站存储设置，再重新整理本页。";
+      try { j = JSON.parse(text); } catch {}
+      return valid(j) ? j : { broken: text, createdAt: text, state: "broken", steps: [] };
+    };
+
+    // Runs fn while no other tab of this browser (nor this one) does; BUSY when one does.
+    const lock = (fn) => (locksMissing() ? withLease(`gameops_lease:${key}`, fn)
+      : navigator.locks.request(`gameops:${key}`, { ifAvailable: true }, (l) => (l ? fn() : BUSY)));
+    // Without navigator.locks (old browsers, some wallets' built-in ones): a lease in localStorage, renewed
+    // while the work goes on. Two tabs that take it at the same moment both look again after a while: the
+    // last one written has it. A tab that slept (another one may take over after LEASE_MS) has lost it for good some time
+    // before that. That keeps tabs out of each other's way; that only one of them sends is up to claim().
+    async function withLease(name, fn) {
+      const id = ethers.hexlify(ethers.randomBytes(12)), at = () => lsGet(name, null), mine = () => { const x = at(); return x?.id === id && Math.abs(Date.now() - x.at) < LEASE_OWN_MS; };
+      const write = () => lsSet(name, { id, at: Date.now() });
+      const x = at();
+      if (x && Math.abs(Date.now() - x.at) < LEASE_MS) return BUSY;
+      const free = () => { if (at()?.id === id) localStorage.removeItem(name); }; // never another tab's
+      let beat;
+      addEventListener("pagehide", free); // before anything is awaited: the page may be left at any time from here on
+      try {
+        if (!write() || !mine()) throw new Error(words.cannotSave);
+        await new Promise((r) => setTimeout(r, 500));
+        if (!mine()) return BUSY;
+        s.holds = mine;
+        beat = setInterval(() => { if (mine()) write(); }, 5000);
+        return await fn();
+      } finally { clearInterval(beat); removeEventListener("pagehide", free); free(); s.holds = null; }
+    }
+    // Without navigator.locks: which transaction of the record is the next one, { job, seq } in IndexedDB. A page that slept,
+    // or is slow to hear of another one's changes, may read old values from localStorage; reading and writing in one
+    // IndexedDB transaction is one step for all tabs. Every transaction needs its own number, taken right before the wallet is
+    // asked (sendGate). So no two pages send the same one, and whoever continues knows that one may have been sent.
+    // next(value) gives the new value, undefined leaves it. Returns the value before.
+    async function claim(next) {
+      let db;
+      try {
+        return await Promise.race([(async () => {
+          db = await new Promise((yes, no) => {
+            const r = indexedDB.open("gameops_claims", 1);
+            r.onupgradeneeded = () => r.result.createObjectStore("claims");
+            r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error);
+          });
+          return new Promise((yes, no) => {
+            const tx = db.transaction("claims", "readwrite"), all = tx.objectStore("claims"), r = all.get(key);
+            r.onsuccess = () => { const x = next(r.result ?? null); if (x !== undefined) all.put(x, key); };
+            tx.oncomplete = () => yes(r.result ?? null); tx.onabort = tx.onerror = () => no(tx.error);
+          });
+        })(), new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 10e3))]);
+      } catch (e) {
+        throw new Error(`这个浏览器没有办法保证只有一个分页在送出交易，所以没有送出。请用 https 网址打开本页，或换一个新版浏览器（不要用无痕模式）再试。（${errMsg(e)}）`);
+      } finally { db?.close(); }
+    }
+    // The last thing before the wallet gets a transaction of j (connectWallet's w.gate). Nothing may be awaited after claim().
+    // For one transaction: what else the page sends later (暂停, 提现) has nothing to do with this record.
+    const sendGate = (j, hold) => async () => {
+      w.gate = null;
+      if (locksMissing()) {
+        const seq = j.seq || 0, was = await claim((x) => (x?.job === j.createdAt && x.seq === seq ? { job: x.job, seq: seq + 1 } : undefined));
+        if (was?.job !== j.createdAt || was.seq !== seq) throw lost();
+        j.seq = seq + 1; save(j);
+      }
+      if (!owns()) throw lost();
+      const why = hold?.();
+      if (why) throw new Error(why);
+    };
+    // A new record: it takes the numbers from here on.
+    const begin = async (j) => { if (locksMissing()) await claim(() => (owns() ? { job: j.createdAt, seq: 0 } : undefined)); save(j); };
+    // Before a record is gone on with: transactions it does not know of make its current step one that may have been sent.
+    async function checkClaims(j) {
+      if (!locksMissing()) return;
+      const was = await claim((x) => (x ? undefined : { job: j.createdAt, seq: j.seq || 0 }));
+      if (was && was.job !== j.createdAt) throw new Error(words.otherRecord);
+      if (was?.seq > (j.seq || 0)) { j.seq = was.seq; const c = currentStep(j); if (c) c.asked = true; save(j); }
+    }
+    // The record is over: a page that still has it may not send any more. When this fails, owns() still keeps it from sending.
+    const endClaims = async () => { if (locksMissing()) await claim(() => (owns() ? { job: null, seq: 0 } : undefined)).catch(() => {}); };
+
+    // Sends a step's transaction at most once, however often the record is continued. Money goes with some of
+    // them, so whatever cannot be told stops it (nothing is sent) instead of counting as "not sent":
+    //   1. there is a hash: that transaction is read and waited for. A failing read stops, the hash stays;
+    //   2. the node does not know it, or there is none: find(need) looks for what the step does on the chain.
+    //      { rc } or { address }: done, taken over. { other }: something alike that is not it. Without these it
+    //      found nothing up to block `to`; no `to`: it has no way to look. A node that is not past the block the
+    //      transaction was sent in, or older than what this page has seen, has not looked: that is a failing read;
+    //   3. replaced in the wallet, same content: that one counts; cancelled: may be sent again;
+    //   4. else, when it may have been sent (tx or asked), or there is { other }: the operator decides (ask).
+    // want: { to, data, value } of the step. That a transaction succeeded does not say that it is this one: whichever way its
+    // hash got here, it counts only when it is the same in all of them (notOurs, or differs(t, rc) of the page), else the
+    // operator decides. Without want the caller checks what came of it (the code of a contract, an allowance).
+    // lookOnly: does all of this but never gets to the wallet; null when there is nothing to look for. For what a page does
+    // by itself. onSent: the hash is saved. Returns { rc } or { address }.
+    // hold(): why nothing may be sent now, "" when it may. Asked before the chain is searched, as what is found there may belong to
+    // whatever holds it up, and once more right before the wallet. A transaction known by its hash is looked up all the same.
+    async function sendOnce(j, s, { want, find, send, hold, differs = (t, rc) => notOurs(j, want, t, rc?.blockNumber), lookOnly = false, onSent }) {
+      const p = w.provider;
+      if (s.tx && (j.skip || []).includes(s.tx)) Object.assign(s, { tx: null, asked: true, nonce: null, sig: null, first: null }); // the operator was told that it is another one
+      const known = { sig: want ? txSig(want) : s.sig, block: s.block ?? j.from, nonce: s.nonce ?? null };
+      const seen = (x) => { Object.assign(s, x); save(j); };
+      const forget = () => { Object.assign(s, { tx: null, asked: false, nonce: null, sig: null, first: null }); keep(j); };
+      const right = async (hash, t, rc) => {
+        if (!want) return;
+        if (!t) try { t = await p.getTransaction(hash); if (!t) throw new Error("节点没有回传交易"); }
+          catch (e) { throw new Error(words.unread(hash, errMsg(e))); }
+        const bad = differs(t, rc);
+        if (bad.length) throw Object.assign(new Error(`交易 ${hash} 和这一步不同（${bad.join("、")}），不能当成已经完成，所以停在这里，没有再送出。请先到区块浏览器确认，再决定要不要重新送出这一步。`), { ask: true, other: [hash] });
+      };
+      const saw = (block) => { j.head = Math.max(j.head || 0, block || 0); }; // the newest block any node has shown this record
+      const read = (fn) => fn().catch((e) => { throw new Error(words.readFailed(errMsg(e))); });
+      // Another account sent it for this wallet (a smart wallet), and it failed: that says nothing about the step, which may
+      // have been done by another transaction. null: looked for and not found, and the operator said to send it again.
+      const relayed = async (rc) => {
+        const hit = await read(() => find(Math.max((s.block ?? j.from) + 1, j.head || 0, rc.blockNumber))).catch((e) => { throw Object.assign(e, { unsure: true }); });
+        saw(hit.to);
+        if (hit.rc) { s.tx = hit.rc.hash; return hit; }
+        if (s.again && !hit.other) return null;
+        throw Object.assign(new Error(`交易 ${s.tx} 是别的账户代送的，没有成功；这一步可能已经由另一笔交易完成，但${hit.to == null ? "这里没有办法从链上查出来" : `链上查到区块 ${hit.to} 为止没有找到`}，所以不确定，也没有重送。请先到区块浏览器和钱包的交易纪录确认，再决定要不要重新送出。`), { ask: true, unsure: true, other: hit.other });
+      };
+      const outcome = async (fn) => {
+        let rc;
+        try { rc = await fn(); }
+        catch (e) {
+          if (e.settled && want && e.receipt && !sameAddr(e.receipt.from, w.account)) return relayed(e.receipt);
+          if (e.settled) forget();
+          throw e;
+        }
+        s.tx = rc.hash; saw(rc.blockNumber); await right(rc.hash, null, rc); return { rc };
+      };
+      if (s.tx) {
+        const [rc, t] = await read(() => Promise.all([p.getTransactionReceipt(s.tx), p.getTransaction(s.tx)]));
+        if (rc || t) await right(s.tx, t, rc); // also one that failed or waits: it says nothing about this step
+        const done = (rc || t) && await outcome(() => waitTx(w, s.tx, known, seen));
+        if (done) return done;
+        if (rc || t) Object.assign(s, { tx: null, asked: true, nonce: null, sig: null, first: null });
+      }
+      const why = hold?.();
+      if (why) throw new Error(why);
+      const need = s.tx || s.asked ? Math.max((s.block ?? j.from) + 1, j.head || 0) : 0;
+      const hit = s.old ? {} : await read(() => find(need));
+      saw(hit.rc?.blockNumber ?? hit.to);
+      if (hit.rc || hit.address) { if (hit.rc) s.tx = hit.rc.hash; return hit; }
+      let unsure = false;
+      if (s.tx && s.nonce != null) {
+        const x = await read(() => replacementOf(w, s.tx, known));
+        if (x?.cancelled) { forget(); throw new Error(words.cancelled); }
+        if (x?.rc) return outcome(() => waitTx(w, x.rc.hash, known));
+        unsure = !!x?.unsure;
+      }
+      if (!s.again && (hit.other || s.tx || s.asked)) {
+        const looked = hit.to == null ? "这里也没有办法从链上查出它的结果" : `链上查到区块 ${hit.to} 为止也没有找到它的结果`;
+        const why = hit.other ? words.other(hit.other.join("、"))
+          : unsure ? `上一次送出的交易 ${s.tx} 的 nonce 已经被用掉，但节点查不到是哪一笔交易，不确定是加速成功还是取消；${looked}，所以没有重送。`
+          : s.tx ? `节点查不到上一次送出的交易 ${s.tx}，${looked}。它可能还在等待，所以没有重送。`
+          : `上一次可能已经送出交易，但这里没有它的 hash，${looked}，所以没有重送。`;
+        throw Object.assign(new Error(why + "请先到区块浏览器和钱包的交易纪录确认，再决定要不要重新送出。"), { ask: true, other: hit.other });
+      }
+      if (lookOnly) return null;
+      const before = Object.fromEntries(["tx", "asked", "old", "nonce", "sig", "block", "first"].map((k) => [k, s[k] ?? null]));
+      const [head, first] = await read(() => Promise.all([headFrom(p), p.send("eth_getTransactionCount", [w.account, "latest"]).then((x) => ethers.getNumber(x))])); // send(): as in logsSince
+      saw(head); // what is sent now can only be in a later block than this
+      Object.assign(s, { status: "todo", asked: true, again: false, old: false, tx: null, nonce: null, sig: null, block: j.head, first });
+      save(j); // before the wallet is asked: closing the page now must not look like "never sent"
+      w.gate = sendGate(j, hold);
+      return outcome(() => sendAndWait(w, send || (() => w.signer.sendTransaction(want)), (h, k) => { Object.assign(s, { tx: h, status: "sent", sig: k.sig }); save(j); onSent?.(h); }, seen)
+        .catch((e) => { if (e.notSent && !e.lost) { Object.assign(s, before); keep(j); } throw e; }) // an earlier transaction is as unknown as it was
+        .finally(() => { w.gate = null; }));
+    }
+    // In what transaction t (mined in `block`, if it is) differs from the one a step makes; [] when it is that one.
+    // The block j.from is what a node said, and may have been too high. So one that has the hash of a step is not too early when its nonce
+    // was still free when that step was sent (first): no transaction from before can have such a nonce.
+    function notOurs(j, want, t, block) {
+      const s = j.steps.find((x) => x.tx && x.tx === t.hash), after = s?.first != null && sameAddr(t.from, w.account) && t.nonce >= s.first;
+      return [!sameAddr(t.from, w.account) && "送出的钱包", !sameAddr(t.to, want.to) && "送往的合约", t.data.toLowerCase() !== want.data.toLowerCase() && "设置、代币或金额",
+        t.value !== BigInt(want.value || 0) && "附带的原生币数量", block != null && !j.old && !after && block <= j.from && words.tooEarly].filter(Boolean);
+    }
+    // For find() in sendOnce(). A deposit on the chain although the record does not know: HouseFunded of this wallet on this
+    // router since the record began, of the same transaction (differs, as above).
+    async function findDeposit(j, router, token, want, need, differs = (t, rc) => notOurs(j, want, t, rc.blockNumber)) {
+      const p = w.provider, other = [];
+      const { logs, to } = await logsSince(p, { address: router, topics: HOUSE_IFACE.encodeFilterTopics("HouseFunded", [w.account, token]) }, j.from + 1, need);
+      for (const l of logs) {
+        if ((j.skip || []).includes(l.transactionHash)) continue;
+        const [tx, rc] = await Promise.all([p.getTransaction(l.transactionHash), p.getTransactionReceipt(l.transactionHash)]);
+        if (!tx || !rc) throw new Error("节点查不到注资交易 " + l.transactionHash);
+        if (!differs(tx, rc).length) return { rc };
+        other.push(l.transactionHash);
+      }
+      return other.length ? { other, to } : { to };
+    }
+    // What the chain says now about a step's transaction whose outcome is not known, in words; "" when it certainly failed.
+    async function stateOf(s) {
+      const p = w.provider;
+      const known = async () => {
+        if (s.tx) {
+          const rc = await p.getTransactionReceipt(s.tx);
+          if (rc?.status === 0) return sameAddr(rc.from, w.account) ? "" : `上一次送出的交易 ${s.tx} 是别的账户代送的，没有成功，但这一步可能已经由另一笔交易完成，不确定有没有成功。`;
+          if (rc?.status === 1) return `上一次送出的交易 ${s.tx} 已经成功。`;
+          if (rc) return `上一次送出的交易 ${s.tx} 已经上链，但节点没有说成功还是失败，不确定有没有成功。`;
+          if (await p.getTransaction(s.tx)) return `上一次送出的交易 ${s.tx} 还在等待上链。`;
+        }
+        const [latest, pending] = await Promise.all(["latest", "pending"].map((at) => p.getTransactionCount(w.account, at)));
+        return pending > latest ? `这个钱包有 ${pending - latest} 笔交易还在等待上链，可能包含上一次送出的这一步。` : "上一次可能已经送出交易，节点看不到它在等待，但不确定有没有成功。";
+      };
+      try { return await inTime(known(), ANSWER_MS); }
+      catch { return "现在读不到链上的状态，不确定上一次送出的交易有没有成功。"; }
+    }
+    return Object.assign(s, { raw, owns, keep, save, read, parse, lock, begin, checkClaims, endClaims, sendOnce, notOurs, findDeposit, stateOf });
   }
 
   // Address a contract-creation receipt deployed to. Some wallets / chain RPCs leave the
@@ -1175,6 +1607,10 @@
     return { game, version: e[1] };
   }
 
+  // { game, version } when the contract is a build we released (bundled here or before), else null: a version()
+  // that says so proves nothing. A failing read throws.
+  const knownImpl = (provider, a) => implBuild(reader(provider), a);
+
   const REASONS = {
     rpc: "节点读取失败，可以重新查询",
     contract: "合约没有正常回答 owner 或 implementation，可以重新查询",
@@ -1368,21 +1804,30 @@
           why(unread(e)); return item;
         }
         try {
-          // Where it came from: a GameDeployed log out of a receipt of this RPC.
+          // Where it came from: a GameDeployed log out of a receipt of this RPC, emitted by a GameFactory we
+          // know. Anybody can emit one for this router, so another contract's log neither answers the
+          // question nor ends the search, and what this browser recorded is always read.
           const deployed = () => events.get(k) || [];
-          if (!deployed().length && isHash(rec?.tx)) await readReceipt(rec.tx);
-          if (!deployed().length && Number.isSafeInteger(rec?.block) && rec.block >= 0) {
+          let from = null, unreadable = null;
+          const look = async () => {
+            for (const e of deployed()) {
+              try { if ((await buildOf(e.factory)).known && (!from || (same(e.owner, me) && e.direct))) from = e; } catch (x) { unreadable = x; }
+            }
+          };
+          if (isHash(rec?.tx)) await readReceipt(rec.tx).catch((e) => { unreadable = e; });
+          await look();
+          if (!from && Number.isSafeInteger(rec?.block) && rec.block >= 0) {
             const b = "0x" + rec.block.toString(16);
             const l = await rd.send("eth_getLogs", [{ fromBlock: b, toBlock: b, topics: [T_DEPLOYED, null, topicOf(router)] }]).catch(() => []);
             await Promise.all([...new Set(l.map((x) => x.transactionHash))].filter(isHash).slice(0, 5).map(readReceipt));
+            await look();
           }
           let searched = false;
-          if (!deployed().length && parent.has(k)) searched = await ownLogs(parent.get(k)).catch(() => false);
-          let from = null;
-          for (const e of deployed()) if ((await buildOf(e.factory)).known && (!from || (same(e.owner, me) && e.direct))) from = e;
-          const shown = from || deployed()[0];
+          if (!from && parent.has(k)) { searched = await ownLogs(parent.get(k)).catch(() => false); await look(); }
+          if (!from && unreadable) throw unreadable;
+          const shown = from || (item.own ? null : deployed()[0]);
           if (shown) Object.assign(item, { factory: shown.factory, tx: shown.tx, block: shown.block });
-          if (!from) why(deployed().length ? "factory" : searched ? "deployer" : "missing");
+          if (!from) why(shown ? "factory" : searched ? "deployer" : "missing");
           else if (!same(from.owner, me)) why("deployer");
           else if (!from.direct) why("sender");
           // What it runs now.
@@ -1552,12 +1997,12 @@
   }
 
   window.GameOps = {
-    NATIVE, GAMES, OFFERED, CHAINS, rpcPicks, rpcChainId, rpcProblem, rpcGate, watchRpc, genesisOf, chainMeta, fillChainFields, KNOWN_FACTORIES, OLDER_FACTORIES, BATTLE_LIMITS, DRAW_LIMITS, BLACKJACK_LIMITS,
+    NATIVE, GAMES, OFFERED, CHAINS, rpcPicks, rpcChainId, rpcProblem, rpcGate, watchRpc, genesisOf, chainMeta, fillChainFields, KNOWN_FACTORIES, OLDER_FACTORIES, BATTLE_LIMITS, DRAW_LIMITS, BLACKJACK_LIMITS, SHORT_WINDOW,
     FACTORY_ABI, ROUTER_ABI, COMMON_ABI, ACCESS_ABI, RAKE_ABI, MAX_RAKE_BPS, ACCESS_DENYLIST, ACCESS_ALLOWLIST, BATTLE_ABI, DRAW_ABI, BLACKJACK_ABI, FRUIT_ABI, ZJH_ABI, FRUIT_MAX_MULTIPLIER, ABI_BY_TYPE, ODDS_ABI, ERC20_ABI, ERR_IFACE,
     lsGet, lsSet, esc, short, gameByKey, gameByKind, nativeSymbol, errMsg,
-    loadBytecode, implNameOf, verifyFactory, findImpl, findExtension, implCreationData, isBundled, implKey, detectGame, tokenInfo, fmt, parseAmount,
-    gameById, cmpSemver, describeImpl, releasesOf, latestRelease, releasesBetween, routerChecksUpgrades,
-    connectWallet, hashWindow, sendAndWait, deployedAddress, rangeHtml,
+    loadBytecode, implNameOf, verifyFactory, findImpl, findExtension, implCreationData, isBundled, implKey, detectGame, tokenInfo, fmt, units, parseAmount,
+    gameById, cmpSemver, describeImpl, knownImpl, FAIR_BPS, releasesOf, latestRelease, releasesBetween, routerChecksUpgrades,
+    connectWallet, hashWindow, sendAndWait, waitTx, replacementOf, txSig, logsSince, headFrom, inTime, isJob, isFund, fundKey, sendStore, currentStep, BUSY, sameAddr, HOUSE_IFACE, deployedAddress, rangeHtml,
     gameFinder, finderPanel, pickVerified, upgradeHold, explorerApi, readExplorer, FIND_REASONS: REASONS,
     siteBase, readSite, gameUiChannel, hookPlatform, triggerHook, minGameUiBetween,
     get scriptSrc() { return SCRIPT_SRC; },

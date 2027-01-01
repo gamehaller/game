@@ -32,11 +32,12 @@ contract GuessCoinV2Impl is IGuessCoinV1, IGameVersion, PlayerAccessV2, TokenLis
     // admin-ui/tools/releases.json; tools/build-bytecode.sh refuses a mismatch.
     uint16 internal constant VERSION_MAJOR = 1;
     uint16 internal constant VERSION_MINOR = 3;
-    uint16 internal constant VERSION_PATCH = 0;
+    uint16 internal constant VERSION_PATCH = 1;
 
     uint32 public constant BPS = 10_000;
     uint32 public constant DEFAULT_MULTIPLIER_BPS = 20_000; // a win returns 2x the stake
-    uint32 public constant MAX_MULTIPLIER_BPS = 100_000;
+    // Fair odds: two equally likely sides, one of them wins (zero house edge).
+    uint32 public constant MAX_MULTIPLIER_BPS = 20_000;
     // revealWindow only sets the displayed revealDeadline in V2; bounds kept from V1.
     uint64 public constant DEFAULT_REVEAL_WINDOW = 5 minutes;
     uint64 public constant MAX_REVEAL_WINDOW = 30 minutes;
@@ -783,6 +784,8 @@ contract GuessCoinV2Impl is IGuessCoinV1, IGameVersion, PlayerAccessV2, TokenLis
     }
 
     // Applies to bets placed afterwards; existing bets keep the payout they were placed with.
+    // Bounded by fair odds, so the bet can never be set to lose the house money on average. A
+    // value set above that before v1.3.1 stays after an upgrade until it is set again.
     function setMultiplierBps(uint32 multiplierBps_) external onlyOwner {
         if (multiplierBps_ <= BPS || multiplierBps_ > MAX_MULTIPLIER_BPS) revert InvalidMultiplier();
         GuessCoinStorageV2Lib.get().multiplierBps = multiplierBps_;
@@ -791,6 +794,10 @@ contract GuessCoinV2Impl is IGuessCoinV1, IGameVersion, PlayerAccessV2, TokenLis
 
     function multiplierBps() external view returns (uint32) {
         return GuessCoinStorageV2Lib.get().multiplierBps;
+    }
+
+    function fairMultiplierBps() external pure returns (uint32) {
+        return MAX_MULTIPLIER_BPS;
     }
 
     // Applies to rounds opened afterwards; only moves the displayed revealDeadline.

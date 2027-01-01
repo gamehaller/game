@@ -131,6 +131,15 @@
   "guess-coin": {
     "releases": [
       {
+        "version": "1.3.1",
+        "date": "2026-12-31",
+        "changes": [
+          "setMultiplierBps 的上限从 10 倍改成公平倍率 2 倍（庄家优势 0）；超过就 revert InvalidMultiplier。默认 2 倍不变。",
+          "新增查询 fairMultiplierBps()：返回倍率上限。升级不会改动已经设好的倍率：之前设得比公平倍率高的会保留，新的注仍按它赔，请在升级前后查看倍率，超过的重新设置。",
+          "storage、规则与其他函数不变，可以从上一版直接升级；进行中的局与未领的注照原本的派彩结算。"
+        ]
+      },
+      {
         "version": "1.3.0",
         "date": "2026-12-18",
         "minGameUi": "1.0.0",
@@ -186,6 +195,15 @@
   },
   "lucky-number": {
     "releases": [
+      {
+        "version": "1.4.1",
+        "date": "2026-12-31",
+        "changes": [
+          "setMultiplierBps 的上限从一律 10 倍改成各押法自己的公平倍率（庄家优势 0）：号码 10 倍、紫 5 倍、红绿大小单双 2 倍；超过就 revert InvalidMultiplier。默认倍率不变。",
+          "新增查询 fairMultiplierBps(pick)：返回该押法的倍率上限。升级不会改动已经设好的倍率：之前设得比公平倍率高的会保留，新的注仍按它赔，请在升级前后查看倍率，超过的重新设置。",
+          "storage、规则与其他函数不变，可以从上一版直接升级；进行中的局与未领的注照原本的派彩结算。升级时 extension 也要换新的（先部署 extension，再部署指向它的 impl，然后 upgradeTo）。"
+        ]
+      },
       {
         "version": "1.4.0",
         "date": "2026-12-18",

@@ -30,6 +30,7 @@ abstract contract LuckyNumberV2Common is ILuckyNumberV1Types {
     uint32 public constant DEFAULT_NUMBER_MULTIPLIER_BPS = 90_000; // 9x
     uint32 public constant DEFAULT_VIOLET_MULTIPLIER_BPS = 40_000; // 4x
     uint32 public constant DEFAULT_EVEN_MONEY_MULTIPLIER_BPS = 20_000; // 2x: red, green, big, small, odd, even
+    // The highest cap of any pick (a number); each pick is capped at its own _fairBps.
     uint32 public constant MAX_MULTIPLIER_BPS = 100_000;
     // revealWindow only sets the displayed revealDeadline in V2; bounds kept from V1.
     uint64 public constant DEFAULT_REVEAL_WINDOW = 5 minutes;
@@ -312,6 +313,17 @@ abstract contract LuckyNumberV2Common is ILuckyNumberV1Types {
         if (pick == Pick.Violet) return 0x021; // 0 5
         if (pick == Pick.Big) return 0x3E0; // 5..9
         return 0x01F; // Small: 0..4
+    }
+
+    // Fair odds (zero house edge): 10 numbers over the ones the pick wins on. 10x a number,
+    // 5x violet, 2x the rest.
+    function _fairBps(Pick pick) internal pure returns (uint256) {
+        if (pick == Pick.None) revert InvalidPick();
+        uint256 winning;
+        for (uint256 mask = _winMask(pick); mask != 0; mask >>= 1) {
+            winning += mask & 1;
+        }
+        return 10 * uint256(BPS) / winning;
     }
 
     function _wins(Pick pick, uint8 number) internal pure returns (bool) {
